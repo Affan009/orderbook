@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <map>
 #include <ostream>
+#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -18,13 +19,16 @@ using orderbook::book::ModifyResult;
 using orderbook::book::Operation;
 using orderbook::book::OrderAdded;
 using orderbook::book::OrderBook;
+using orderbook::book::NullListener;
 using orderbook::book::OrderBookListener;
 using orderbook::book::OrderReduced;
 using orderbook::book::OrderRejected;
 using orderbook::book::OrderRemoved;
+using orderbook::book::ReduceReason;
 using orderbook::book::ReduceResult;
 using orderbook::book::RemoveReason;
 using orderbook::book::ReplaceResult;
+using orderbook::book::Trade;
 
 // ---------- Readable failure messages ----------
 // GoogleTest prints unknown structs as raw bytes. These overloads make a failing comparison show
@@ -40,7 +44,7 @@ void PrintTo(const OrderReduced& e, std::ostream* os) {
     *os << "Reduced{seq=" << e.seq.value() << " id=" << e.id.value()
         << " side=" << static_cast<int>(e.side)
         << " price=" << e.price.value() << " qty=" << e.qty.value() << " by=" << e.by.value()
-        << " last=" << e.last << "}";
+        << " reason=" << static_cast<int>(e.reason) << " last=" << e.last << "}";
 }
 void PrintTo(const OrderRemoved& e, std::ostream* os) {
     *os << "Removed{seq=" << e.seq.value() << " id=" << e.id.value()
@@ -54,18 +58,24 @@ void PrintTo(const OrderRejected& e, std::ostream* os) {
     std::visit([os](auto value) { *os << static_cast<int>(value); }, e.reason);
     *os << ") last=" << e.last << "}";
 }
+void PrintTo(const Trade& e, std::ostream* os) {
+    *os << "Trade{seq=" << e.seq.value() << " maker=" << e.maker_id.value()
+        << " taker=" << e.taker_id.value() << " aggressor=" << static_cast<int>(e.aggressor)
+        << " price=" << e.price.value() << " qty=" << e.qty.value() << " last=" << e.last << "}";
+}
 } // namespace orderbook::book
 
 namespace {
 
 
-// Writes down every event it receives, in order, as BookEvents (one value holding any of the four).
+// Writes down every event it receives, in order, as BookEvents (one value holding any of the five).
 class RecordingListener final : public OrderBookListener {
 public:
     void on_added(const OrderAdded& e) noexcept override { events.emplace_back(e); }
     void on_reduced(const OrderReduced& e) noexcept override { events.emplace_back(e); }
     void on_removed(const OrderRemoved& e) noexcept override { events.emplace_back(e); }
     void on_rejected(const OrderRejected& e) noexcept override { events.emplace_back(e); }
+    void on_trade(const Trade& e) noexcept override { events.emplace_back(e); }
 
     std::vector<BookEvent> events;
 };
@@ -129,7 +139,7 @@ TEST_F(EventBook, PartialReduceSendsReduced) {
                    .last = true},
         OrderReduced{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
                      .qty = Qty{60},
-                     .by = Qty{40}, .last = true},
+                     .by = Qty{40}, .reason = ReduceReason::Reduced, .last = true},
     };
     EXPECT_EQ(recorder.events, expected);
 }
@@ -147,7 +157,7 @@ TEST_F(EventBook, CancelReportsTheQuantityThatLeftTheBook) {
                    .last = true},
         OrderReduced{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
                      .qty = Qty{70},
-                     .by = Qty{30}, .last = true},
+                     .by = Qty{30}, .reason = ReduceReason::Reduced, .last = true},
         OrderRemoved{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
                      .qty = Qty{70},
                      .reason = RemoveReason::Cancelled, .last = true},
@@ -171,6 +181,7 @@ TEST_F(EventBook, ReduceTakingTheWholeOrderSendsRemoved) {
 }
 
 // Same price, 100 -> 60: the order keeps its place, so this is a reduction by 40, not a removal.
+// The reason is Modified (the call that caused it), not Reduced (decision 0013).
 TEST_F(EventBook, ModifyDownAtSamePriceSendsReduced) {
     ASSERT_EQ(book.add_order(OrderId{1}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns}),
               AddResult::Accepted);
@@ -183,7 +194,7 @@ TEST_F(EventBook, ModifyDownAtSamePriceSendsReduced) {
                    .last = true},
         OrderReduced{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
                      .qty = Qty{60},
-                     .by = Qty{40}, .last = true},
+                     .by = Qty{40}, .reason = ReduceReason::Modified, .last = true},
     };
     EXPECT_EQ(recorder.events, expected);
 }
@@ -495,6 +506,9 @@ public:
         count_end(e.last);
     }
     void on_rejected(const OrderRejected& e) noexcept override { count_end(e.last); }
+    // A trade changes no depth: the maker's OrderReduced/OrderRemoved that follows it does
+    // (decision 0013). It still counts for `last`, like every event.
+    void on_trade(const Trade& e) noexcept override { count_end(e.last); }
 
     std::map<std::pair<Side, std::int64_t>, std::int64_t> depth;
     int calls_ended = 0;
@@ -565,3 +579,46 @@ TEST(EventStream, MirrorRebuiltFromEventsMatchesTheBookAfterEveryCall) {
     check();  // rejected
 }
 
+// ---------- The trade event (step 3.1, decision 0013) ----------
+// Nothing sends trades until submit exists (3.2); these check the event itself.
+
+// Two trades are equal only when every field is equal; one differing field makes them unequal.
+TEST(TradeEvent, ComparesEveryField) {
+    const Trade trade{.seq = SeqNum{2}, .maker_id = OrderId{10}, .taker_id = OrderId{11},
+                      .aggressor = Side::Buy, .price = Price{18745}, .qty = Qty{20},
+                      .last = false};
+
+    Trade same = trade;
+    EXPECT_EQ(same, trade);
+
+    Trade other_maker = trade;
+    other_maker.maker_id = OrderId{12};
+    EXPECT_NE(other_maker, trade);
+
+    Trade other_qty = trade;
+    other_qty.qty = Qty{21};
+    EXPECT_NE(other_qty, trade);
+
+    Trade other_aggressor = trade;
+    other_aggressor.aggressor = Side::Sell;
+    EXPECT_NE(other_aggressor, trade);
+}
+
+// The listener rules from decision 0010 still hold with five event types and the new reason
+// field: events can be copied as raw bytes into a queue, and one BookEvent fits a 64-byte cache
+// line.
+static_assert(std::is_trivially_copyable_v<Trade>, "Trade must be copyable as raw bytes");
+static_assert(std::is_trivially_copyable_v<OrderReduced>,
+              "OrderReduced must stay copyable as raw bytes");
+static_assert(std::is_trivially_copyable_v<BookEvent>, "BookEvent must be copyable as raw bytes");
+static_assert(sizeof(BookEvent) <= 64, "one BookEvent must fit in a 64-byte cache line");
+
+// The default listener accepts a trade and does nothing (a book with no listener must not care).
+TEST(TradeEvent, DefaultListenerIgnoresTrades) {
+    NullListener listener;
+    OrderBookListener& base = listener;
+    base.on_trade(Trade{.seq = SeqNum{1}, .maker_id = OrderId{10}, .taker_id = OrderId{11},
+                        .aggressor = Side::Sell, .price = Price{18742}, .qty = Qty{5},
+                        .last = true});
+    SUCCEED();
+}

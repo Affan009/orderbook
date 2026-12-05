@@ -13,12 +13,20 @@ concept Addable = requires(T a, T b) { a + b; };
 template<typename T>
 concept Subtractable = requires(T a, T b) { a - b; };
 
+template<typename T>
+concept Multipliable = requires(T a, T b) { a * b; };
+
 static_assert(Addable<int>, "sanity check: ints can be added");
+static_assert(Subtractable<int>, "sanity check: ints can be subtracted");
 static_assert(!Addable<Price>, "Price + Price must not compile");
 static_assert(!Addable<OrderId>, "OrderId + OrderId must not compile");
 static_assert(!Addable<SeqNum>, "SeqNum + SeqNum must not compile");
 static_assert(Addable<Qty>, "Qty + Qty must compile");
 static_assert(Subtractable<Qty>, "Qty - Qty must compile");
+
+static_assert(Multipliable<int>, "sanity check: ints can be multiplied");
+static_assert(!Multipliable<Price>, "Price * Price must not compile");
+static_assert(!Multipliable<Qty>, "Qty * Qty must not compile");
 
 static_assert(!std::is_convertible_v<std::int64_t, Price>,
               "an int64_t must not silently become a Price");

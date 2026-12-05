@@ -14,6 +14,7 @@ public:
     virtual void on_reduced(const OrderReduced&) noexcept {}
     virtual void on_removed(const OrderRemoved&) noexcept {}
     virtual void on_rejected(const OrderRejected&) noexcept {}
+    virtual void on_trade(const Trade&) noexcept {}
 };
 
 // The default listener: ignores everything.

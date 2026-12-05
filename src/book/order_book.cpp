@@ -130,7 +130,8 @@ ModifyResult OrderBook::modify_order(
             const Order reduced = reduce_resting(order_it, by);
             send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
                               .side = reduced.side, .price = reduced.price,
-                              .qty = reduced.qty, .by = by, .last = true});
+                              .qty = reduced.qty, .by = by, .reason = ReduceReason::Modified,
+                              .last = true});
         }
         // (new_qty == qty changes nothing, so nothing is sent.)
     } else {
@@ -170,7 +171,8 @@ ReduceResult OrderBook::reduce_order(core::OrderId id, core::Qty by) {
 
     const Order reduced = reduce_resting(order_it, by);
     send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id, .side = reduced.side,
-                      .price = reduced.price, .qty = reduced.qty, .by = by, .last = true});
+                      .price = reduced.price, .qty = reduced.qty, .by = by,
+                      .reason = ReduceReason::Reduced, .last = true});
     return ReduceResult::Reduced;
 }
 
