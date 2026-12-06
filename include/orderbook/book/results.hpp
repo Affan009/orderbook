@@ -15,4 +15,9 @@ enum class ReplaceResult : std::uint8_t {
     Replaced, UnknownOrderId, DuplicateOrderId, ZeroQuantity
 };
 
+// Tells the result of an order submission to the book.
+enum class SubmitResult : std::uint8_t {
+    Rested, PartiallyFilled, Filled, DuplicateOrderId, ZeroQuantity
+};
+
 } // namespace orderbook::book

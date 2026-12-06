@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cassert>
 #include <optional>
 #include <ostream>
@@ -24,6 +25,12 @@ void OrderBook::send(const Event& event) {
         listener_->on_removed(event);
     } else if constexpr (std::is_same_v<Event, OrderReduced>) {
         listener_->on_reduced(event);
+    } else if constexpr (std::is_same_v<Event, Trade>) {
+        listener_->on_trade(event);
+    } else if constexpr (std::is_same_v<Event, OrderAccepted>) {
+        listener_->on_accepted(event);
+    } else if constexpr (std::is_same_v<Event, OrderEnded>) {
+        listener_->on_ended(event);
     } else {
         static_assert(std::is_same_v<Event, OrderRejected>, "send: unknown event type");
         listener_->on_rejected(event);
@@ -209,6 +216,83 @@ ReplaceResult OrderBook::replace_order(
                     .price = new_price, .qty = new_qty, .last = true});
 
     return ReplaceResult::Replaced;
+}
+
+SubmitResult OrderBook::submit_order(const OrderRequest& request) {
+    assert(!in_callback_ && "Listener must not call back into the order book");
+
+    if (request.qty == core::Qty{0}) {
+        return reject(Operation::Submit, request.id, SubmitResult::ZeroQuantity);
+    }
+    if (orders_by_id_.contains(request.id)) {
+        return reject(Operation::Submit, request.id, SubmitResult::DuplicateOrderId);
+    }
+
+    send(OrderAccepted{.seq = core::SeqNum{next_seq_++}, .id = request.id,
+                       .side = request.side, .price = request.price, .qty = request.qty,
+                       .arrival_time = request.arrival_time, .last = false});
+
+    const bool is_buy = (request.side == core::Side::Buy);
+    const auto best = is_buy ? best_ask() : best_bid();
+    const bool crosses = best.has_value() &&
+                         (is_buy ? request.price >= *best : request.price <= *best);
+
+    core::Qty remaining_qty = request.qty;
+
+    if (crosses) {
+        Level& level = is_buy ? asks_.begin()->second : bids_.begin()->second;
+        const auto maker_it = level.front();
+
+        const core::Qty fill = std::min(remaining_qty, maker_it->qty);
+
+        send(Trade{.seq = core::SeqNum{next_seq_++}, .maker_id = maker_it->id,
+                   .taker_id = request.id, .aggressor = request.side,
+                   .price = maker_it->price, .qty = fill, .last = false});
+
+        if (fill == maker_it->qty) {
+            // The maker is used up. remove_resting may erase the level, so `level` and
+            // `maker_it` must not be used after this line; `maker` is a copy.
+            const Order maker = remove_resting(maker_it);
+            send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = maker.id,
+                              .side = maker.side, .price = maker.price,
+                              .qty = maker.qty,
+                              .reason = RemoveReason::Filled, .last = false});
+        } else {
+            // The maker keeps the rest and its place in the queue.
+            const Order maker = reduce_resting(maker_it, fill);
+            send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = maker.id,
+                              .side = maker.side, .price = maker.price,
+                              .qty = maker.qty,
+                              .by = fill,
+                              .reason = ReduceReason::Filled, .last = false});
+        }
+
+        remaining_qty -= fill;
+    }
+
+    if (remaining_qty > core::Qty{0}) {
+        insert_resting(Order{.id = request.id, .side = request.side,
+                             .price = request.price, .qty = remaining_qty,
+                             .arrival_time = request.arrival_time});
+        send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
+                        .side = request.side, .price = request.price,
+                        .qty = remaining_qty, .last = true});
+
+        assert(!is_crossed() && "Book must be uncrossed");
+        return (remaining_qty == request.qty) ?
+                SubmitResult::Rested : SubmitResult::PartiallyFilled;
+    }
+
+    send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id, .qty = remaining_qty,
+                    .reason = EndReason::Filled, .last = true});
+    assert(!is_crossed() && "Book must be uncrossed");
+    return SubmitResult::Filled;
+}
+
+bool OrderBook::is_crossed() const {
+    const auto bid = best_bid();
+    const auto ask = best_ask();
+    return bid.has_value() && ask.has_value() && *bid >= *ask;
 }
 
 std::optional<Order> OrderBook::find_order(core::OrderId id) const {

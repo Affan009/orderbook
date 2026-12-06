@@ -9,18 +9,22 @@
 #include <gtest/gtest.h>
 
 #include "orderbook/book/order_book.hpp"
+#include "test_utils.hpp"
 
 using namespace std::chrono_literals;
 using namespace orderbook::core;
 using orderbook::book::AddResult;
 using orderbook::book::BookEvent;
 using orderbook::book::CancelResult;
+using orderbook::book::EndReason;
 using orderbook::book::ModifyResult;
 using orderbook::book::Operation;
+using orderbook::book::OrderAccepted;
 using orderbook::book::OrderAdded;
 using orderbook::book::OrderBook;
 using orderbook::book::NullListener;
 using orderbook::book::OrderBookListener;
+using orderbook::book::OrderEnded;
 using orderbook::book::OrderReduced;
 using orderbook::book::OrderRejected;
 using orderbook::book::OrderRemoved;
@@ -28,59 +32,10 @@ using orderbook::book::ReduceReason;
 using orderbook::book::ReduceResult;
 using orderbook::book::RemoveReason;
 using orderbook::book::ReplaceResult;
+using orderbook::book::SubmitResult;
 using orderbook::book::Trade;
 
-// ---------- Readable failure messages ----------
-// GoogleTest prints unknown structs as raw bytes. These overloads make a failing comparison show
-// the fields.
-// They must live in the events' namespace so GoogleTest finds them.
-namespace orderbook::book {
-void PrintTo(const OrderAdded& e, std::ostream* os) {
-    *os << "Added{seq=" << e.seq.value() << " id=" << e.id.value()
-        << " side=" << static_cast<int>(e.side)
-        << " price=" << e.price.value() << " qty=" << e.qty.value() << " last=" << e.last << "}";
-}
-void PrintTo(const OrderReduced& e, std::ostream* os) {
-    *os << "Reduced{seq=" << e.seq.value() << " id=" << e.id.value()
-        << " side=" << static_cast<int>(e.side)
-        << " price=" << e.price.value() << " qty=" << e.qty.value() << " by=" << e.by.value()
-        << " reason=" << static_cast<int>(e.reason) << " last=" << e.last << "}";
-}
-void PrintTo(const OrderRemoved& e, std::ostream* os) {
-    *os << "Removed{seq=" << e.seq.value() << " id=" << e.id.value()
-        << " side=" << static_cast<int>(e.side)
-        << " price=" << e.price.value() << " qty=" << e.qty.value()
-        << " reason=" << static_cast<int>(e.reason) << " last=" << e.last << "}";
-}
-void PrintTo(const OrderRejected& e, std::ostream* os) {
-    *os << "Rejected{seq=" << e.seq.value() << " operation=" << static_cast<int>(e.operation)
-        << " id=" << e.id.value() << " reason=(alternative " << e.reason.index() << ", value ";
-    std::visit([os](auto value) { *os << static_cast<int>(value); }, e.reason);
-    *os << ") last=" << e.last << "}";
-}
-void PrintTo(const Trade& e, std::ostream* os) {
-    *os << "Trade{seq=" << e.seq.value() << " maker=" << e.maker_id.value()
-        << " taker=" << e.taker_id.value() << " aggressor=" << static_cast<int>(e.aggressor)
-        << " price=" << e.price.value() << " qty=" << e.qty.value() << " last=" << e.last << "}";
-}
-} // namespace orderbook::book
-
-namespace {
-
-
-// Writes down every event it receives, in order, as BookEvents (one value holding any of the five).
-class RecordingListener final : public OrderBookListener {
-public:
-    void on_added(const OrderAdded& e) noexcept override { events.emplace_back(e); }
-    void on_reduced(const OrderReduced& e) noexcept override { events.emplace_back(e); }
-    void on_removed(const OrderRemoved& e) noexcept override { events.emplace_back(e); }
-    void on_rejected(const OrderRejected& e) noexcept override { events.emplace_back(e); }
-    void on_trade(const Trade& e) noexcept override { events.emplace_back(e); }
-
-    std::vector<BookEvent> events;
-};
-
-} // namespace
+using test_utils::RecordingListener;
 
 // ---------- Shared setup ----------
 // A book with a recording listener attached and no orders. The listener is declared first so it
@@ -509,6 +464,9 @@ public:
     // A trade changes no depth: the maker's OrderReduced/OrderRemoved that follows it does
     // (decision 0013). It still counts for `last`, like every event.
     void on_trade(const Trade& e) noexcept override { count_end(e.last); }
+    // Lifecycle events (decisions 0011, 0015) change no depth either; they count for `last` only.
+    void on_accepted(const OrderAccepted& e) noexcept override { count_end(e.last); }
+    void on_ended(const OrderEnded& e) noexcept override { count_end(e.last); }
 
     std::map<std::pair<Side, std::int64_t>, std::int64_t> depth;
     int calls_ended = 0;
@@ -520,27 +478,32 @@ private:
 };
 } // namespace
 
+namespace {
+// The mirror's depth equals the book's at every price from 18738 to 18748 (every price these tests
+// use), and exactly `calls` calls have ended. Each call sends at least one event, and its final
+// event carries last = true.
+void expect_mirror_matches(const OrderBook& book, const MirrorListener& mirror, int calls) {
+    EXPECT_EQ(mirror.calls_ended, calls) << "after call " << calls;
+    for (const Side side : {Side::Buy, Side::Sell}) {
+        for (std::int64_t price = 18738; price <= 18748; ++price) {
+            const auto it = mirror.depth.find({side, price});
+            const std::int64_t mirrored = (it == mirror.depth.end()) ? 0 : it->second;
+            EXPECT_EQ(book.depth_at(side, Price{price}).value(), mirrored)
+                << "after call " << calls << ", side " << static_cast<int>(side)
+                << ", price " << price;
+        }
+    }
+}
+} // namespace
+
 // After every call: the mirror's depth equals the book's at every price used, and exactly one
-// more call has ended (each call below sends at least one event, and its final event carries
-// last = true).
+// more call has ended.
 TEST(EventStream, MirrorRebuiltFromEventsMatchesTheBookAfterEveryCall) {
     MirrorListener mirror;
     OrderBook book{mirror};
     int calls = 0;
 
-    const auto check = [&] {
-        ++calls;
-        EXPECT_EQ(mirror.calls_ended, calls) << "after call " << calls;
-        for (const Side side : {Side::Buy, Side::Sell}) {
-            for (std::int64_t price = 18738; price <= 18748; ++price) {
-                const auto it = mirror.depth.find({side, price});
-                const std::int64_t mirrored = (it == mirror.depth.end()) ? 0 : it->second;
-                EXPECT_EQ(book.depth_at(side, Price{price}).value(), mirrored)
-                    << "after call " << calls << ", side " << static_cast<int>(side)
-                    << ", price " << price;
-            }
-        }
-    };
+    const auto check = [&] { expect_mirror_matches(book, mirror, ++calls); };
 
     ASSERT_EQ(book.add_order(OrderId{1}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns}),
               AddResult::Accepted);
@@ -577,6 +540,75 @@ TEST(EventStream, MirrorRebuiltFromEventsMatchesTheBookAfterEveryCall) {
     check();
     ASSERT_EQ(book.cancel_order(OrderId{10}), CancelResult::UnknownOrderId);
     check();  // rejected
+}
+
+// The same check through submit (step 3.2): trades, accepted and ended events change no depth, so
+// the mirror must still match after every outcome. Book after each call, worked by hand:
+//  3. asks 18745: 75 (id 10), 18746: 50 (id 11); bids 18742: 100 (id 1)
+//  4. buy 40 @18743 does not reach 18745: rests        -> bids 18743: 40, 18742: 100
+//  5. buy 30 @18745 takes 30 of id 10                  -> asks 18745: 45
+//  6. buy 45 @18745 takes the last 45 of id 10         -> asks 18746: 50 only
+//  7. buy 80 @18747 takes all 50 of id 11, rests 30    -> asks empty; bids 18747: 30 (id 5)
+//  8. sell 10 @18744 takes 10 of id 5 (best bid 18747) -> bids 18747: 20
+//  9. sell with zero quantity: rejected                -> unchanged
+// 10. sell with id 1 (still resting): rejected         -> unchanged
+// 11. sell 5 @18748 does not reach 18747: rests        -> asks 18748: 5
+// 12. sell 20 @18747 takes the last 20 of id 5         -> bids 18743: 40, 18742: 100
+TEST(EventStream, MirrorStaysExactThroughSubmits) {
+    MirrorListener mirror;
+    OrderBook book{mirror};
+    int calls = 0;
+
+    const auto check = [&] {
+        expect_mirror_matches(book, mirror, ++calls);
+        EXPECT_FALSE(book.is_crossed()) << "after call " << calls;
+    };
+
+    ASSERT_EQ(book.add_order(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{1ns}),
+              AddResult::Accepted);
+    check();
+    ASSERT_EQ(book.add_order(OrderId{11}, Side::Sell, Price{18746}, Qty{50}, Timestamp{2ns}),
+              AddResult::Accepted);
+    check();
+    ASSERT_EQ(book.add_order(OrderId{1}, Side::Buy, Price{18742}, Qty{100}, Timestamp{3ns}),
+              AddResult::Accepted);
+    check();
+    ASSERT_EQ(book.submit_order({.id = OrderId{2}, .side = Side::Buy, .price = Price{18743},
+                           .qty = Qty{40}, .arrival_time = Timestamp{4ns}}),
+              SubmitResult::Rested);
+    check();
+    ASSERT_EQ(book.submit_order({.id = OrderId{3}, .side = Side::Buy, .price = Price{18745},
+                           .qty = Qty{30}, .arrival_time = Timestamp{5ns}}),
+              SubmitResult::Filled);
+    check();
+    ASSERT_EQ(book.submit_order({.id = OrderId{4}, .side = Side::Buy, .price = Price{18745},
+                           .qty = Qty{45}, .arrival_time = Timestamp{6ns}}),
+              SubmitResult::Filled);
+    check();
+    ASSERT_EQ(book.submit_order({.id = OrderId{5}, .side = Side::Buy, .price = Price{18747},
+                           .qty = Qty{80}, .arrival_time = Timestamp{7ns}}),
+              SubmitResult::PartiallyFilled);
+    check();
+    ASSERT_EQ(book.submit_order({.id = OrderId{6}, .side = Side::Sell, .price = Price{18744},
+                           .qty = Qty{10}, .arrival_time = Timestamp{8ns}}),
+              SubmitResult::Filled);
+    check();
+    ASSERT_EQ(book.submit_order({.id = OrderId{7}, .side = Side::Sell, .price = Price{18740},
+                           .qty = Qty{0}, .arrival_time = Timestamp{9ns}}),
+              SubmitResult::ZeroQuantity);
+    check();
+    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Sell, .price = Price{18741},
+                           .qty = Qty{5}, .arrival_time = Timestamp{10ns}}),
+              SubmitResult::DuplicateOrderId);
+    check();
+    ASSERT_EQ(book.submit_order({.id = OrderId{8}, .side = Side::Sell, .price = Price{18748},
+                           .qty = Qty{5}, .arrival_time = Timestamp{11ns}}),
+              SubmitResult::Rested);
+    check();
+    ASSERT_EQ(book.submit_order({.id = OrderId{9}, .side = Side::Sell, .price = Price{18747},
+                           .qty = Qty{20}, .arrival_time = Timestamp{12ns}}),
+              SubmitResult::Filled);
+    check();
 }
 
 // ---------- The trade event (step 3.1, decision 0013) ----------
@@ -620,5 +652,25 @@ TEST(TradeEvent, DefaultListenerIgnoresTrades) {
     base.on_trade(Trade{.seq = SeqNum{1}, .maker_id = OrderId{10}, .taker_id = OrderId{11},
                         .aggressor = Side::Sell, .price = Price{18742}, .qty = Qty{5},
                         .last = true});
+    SUCCEED();
+}
+
+// ---------- Lifecycle events (step 3.2, decisions 0011 and 0015) ----------
+
+// Same rules for the two lifecycle events: copyable as raw bytes. (The size check on BookEvent
+// above now covers all seven event types.)
+static_assert(std::is_trivially_copyable_v<OrderAccepted>,
+              "OrderAccepted must be copyable as raw bytes");
+static_assert(std::is_trivially_copyable_v<OrderEnded>, "OrderEnded must be copyable as raw bytes");
+
+// The default listener accepts both lifecycle events and does nothing.
+TEST(LifecycleEvents, DefaultListenerIgnoresThem) {
+    NullListener listener;
+    OrderBookListener& base = listener;
+    base.on_accepted(OrderAccepted{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy,
+                                   .price = Price{18745}, .qty = Qty{75},
+                                   .arrival_time = Timestamp{1ns}, .last = false});
+    base.on_ended(OrderEnded{.seq = SeqNum{2}, .id = OrderId{1}, .qty = Qty{0},
+                             .reason = EndReason::Filled, .last = true});
     SUCCEED();
 }

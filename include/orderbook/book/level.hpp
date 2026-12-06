@@ -46,6 +46,12 @@ public:
         return ahead;
     }
 
+    // The order at the head of the queue: the next one to trade. The level must not be empty.
+    iterator front() {
+        assert(!queue_.empty() && "front() needs at least one order");
+        return queue_.begin();
+    }
+
     core::Qty depth() const { return depth_; }
     std::size_t order_count() const { return queue_.size(); }
     bool empty() const { return queue_.empty(); }

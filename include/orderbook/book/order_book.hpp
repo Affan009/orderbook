@@ -21,6 +21,15 @@ enum class InvariantViolation : std::uint8_t {
     IndexMismatch, DepthMismatch, CountMismatch
 };
 
+// What a trader asks submit_order for: the order before it meets the book.
+struct OrderRequest {
+    core::OrderId id;
+    core::Side side;
+    core::Price price;
+    core::Qty qty;
+    core::Timestamp arrival_time;
+};
+
 // Orderbook structure that collects and sorts bids and asks according to price level.
 class OrderBook {
 public:
@@ -49,6 +58,8 @@ public:
         core::Qty new_qty,
         core::Timestamp time
     );
+    [[nodiscard]] SubmitResult submit_order(const OrderRequest& request);
+    [[nodiscard]] bool is_crossed() const;
 
     std::optional<Order> find_order(core::OrderId id) const;
     std::optional<core::Qty> queue_ahead(core::OrderId id) const;

@@ -14,12 +14,15 @@ enum class RemoveReason : std::uint8_t { Cancelled, Modified, Reduced, Replaced,
 // Tells the reason an order's quantity was reduced.
 enum class ReduceReason : std::uint8_t { Reduced, Modified, Filled };
 
-// Tells which call a rejection came from.
-enum class Operation : std::uint8_t { Add, Cancel, Modify, Reduce, Replace };
+// Tells the reason an order ended without ever resting in the book.
+enum class EndReason : std::uint8_t { Filled };
 
-// Holds the result value the rejected call returned: one of the five result enums.
+// Tells which call a rejection came from.
+enum class Operation : std::uint8_t { Add, Cancel, Modify, Reduce, Replace, Submit };
+
+// Holds the result value the rejected call returned: one of the six result enums.
 using RejectReason = std::variant<AddResult, CancelResult, ModifyResult,
-                                  ReduceResult, ReplaceResult>;
+                                  ReduceResult, ReplaceResult, SubmitResult>;
 
 // An order joined the book.
 struct OrderAdded {
@@ -84,7 +87,34 @@ struct Trade {
     bool operator==(const Trade&) const = default;
 };
 
+// An order passed submit_order's checks; carries the whole request, sent before any trade.
+struct OrderAccepted {
+    core::SeqNum seq;
+    core::OrderId id;
+    core::Side side;
+    core::Price price;
+    core::Qty qty;
+    core::Timestamp arrival_time;
+    bool last;
+
+    bool operator==(const OrderAccepted&) const = default;
+};
+
+// An accepted order finished without ever resting in the book.
+struct OrderEnded {
+    core::SeqNum seq;
+    core::OrderId id;
+    core::Qty qty;    // what was left unfilled (0 when filled)
+    EndReason reason;
+    bool last;
+
+    bool operator==(const OrderEnded&) const = default;
+};
+
 // Any one of the events: for code that keeps or forwards a single stream of them.
-using BookEvent = std::variant<OrderAdded, OrderReduced, OrderRemoved, OrderRejected, Trade>;
+using BookEvent = std::variant<
+    OrderAdded, OrderReduced, OrderRemoved,
+    OrderRejected, Trade, OrderAccepted, OrderEnded
+>;
 
 } // namespace orderbook::book

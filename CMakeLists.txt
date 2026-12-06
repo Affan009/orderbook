@@ -35,6 +35,17 @@ target_compile_options(orderbook_book PRIVATE -Wall -Wextra -Wpedantic)
 # ---- Tests ----
 
 find_package(GTest REQUIRED)
+# GoogleMock (matchers such as ElementsAre). Ubuntu 22.04's GTest package defines only
+# GTest::gtest and GTest::gtest_main; libgmock-dev installs libgmock.a with no CMake target, so
+# one is made here under the name newer GoogleTest versions use. Skipped if it already exists.
+if(NOT TARGET GTest::gmock)
+    find_library(GMOCK_LIBRARY gmock REQUIRED)
+    add_library(GTest::gmock UNKNOWN IMPORTED)
+    set_target_properties(GTest::gmock PROPERTIES
+        IMPORTED_LOCATION "${GMOCK_LIBRARY}"
+        INTERFACE_LINK_LIBRARIES GTest::gtest
+    )
+endif()
 enable_testing()
 
 add_executable(orderbook_core_tests
@@ -50,8 +61,9 @@ add_executable(orderbook_book_tests
     tests/book/level_test.cpp
     tests/book/invariant_test.cpp
     tests/book/events_test.cpp
+    tests/book/submit_test.cpp
 )
-target_link_libraries(orderbook_book_tests PRIVATE orderbook::book GTest::gtest_main)
+target_link_libraries(orderbook_book_tests PRIVATE orderbook::book GTest::gmock GTest::gtest_main)
 target_compile_options(orderbook_book_tests PRIVATE -Wall -Wextra -Wpedantic)
 
 include(GoogleTest)
