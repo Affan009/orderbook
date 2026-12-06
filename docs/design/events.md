@@ -10,21 +10,21 @@
 
 | Event | Sent when | Fields |
 |---|---|---|
-| `OrderAdded` | an order joins the book: `add_order`, and the second half of a modify that loses its place or of a replace | `seq, id, side, price, qty, last` |
-| `OrderReduced` | an order's quantity goes down and it keeps its place: a partial `reduce_order`, or a modify to a smaller quantity at the same price | `seq, id, side, price, qty, by, last`: `qty` is the remaining quantity, `by` is the quantity reduced by |
-| `OrderRemoved` | an order leaves the book: `cancel_order`, a `reduce_order` that takes all of it, and the first half of a modify that loses its place or of a replace | `seq, id, side, price, qty, reason, last`: `qty` is the quantity that left the book (what was still resting) |
+| `OrderAdded` | an order joins the book: `apply_add`, and the second half of a modify that loses its place or of a replace | `seq, id, side, price, qty, last` |
+| `OrderReduced` | an order's quantity goes down and it keeps its place: a partial `apply_reduce`, or a modify to a smaller quantity at the same price | `seq, id, side, price, qty, by, last`: `qty` is the remaining quantity, `by` is the quantity reduced by |
+| `OrderRemoved` | an order leaves the book: `cancel_order` or `apply_cancel`, an `apply_reduce` that takes all of it, and the first half of a modify that loses its place or of a replace | `seq, id, side, price, qty, reason, last`: `qty` is the quantity that left the book (what was still resting) |
 | `OrderRejected` | at every place and inside every operation, where validity is violated | `seq, operation, id, reason, last` |
 
 * `RemoveReason` (`Cancelled`, `Modified`, `Reduced`, `Replaced`) exists so that a listener facing a client, such as an exchange gateway, can tell a cancel from a modify, instead of telling the client "your order was cancelled" after a modify.
 * `OrderRejected` has no side or price because the rejected call's id may not be in the book at all (for example, cancelling an unknown id).
-* Its `reason` is a `std::variant` of the five result enums (`AddResult`, `CancelResult`, `ModifyResult`, `ReduceResult` and `ReplaceResult`), holding the exact value the rejected call returned, so no list of reasons is repeated.
+* Its `reason` is a `std::variant` of the seven result enums (`SubmitResult`, `CancelResult`, `ApplyAddResult`, `ApplyCancelResult`, `ApplyModifyResult`, `ApplyReduceResult` and `ApplyReplaceResult`), holding the exact value the rejected call returned, so no list of reasons is repeated.
 * `BookEvent` is a `std::variant` of the four events, for code that forwards a common event type object.
 
 ## Sequence numbers and the end of a call
 
 * `seq` is a `SeqNum`, a strong type from `core`, so it doesn't mix up with other integral types or strong types (like `OrderId` or `Price`). It starts at `1` and grows by one for every event, including rejections, so a listener can check for lost events.
 * `last` is true only on the final event emitted by an operation. A reader across a queue knows the book is consistent only after the message with `last = true` is received (the same idea as Databento's `F_LAST`).
-* Today only two events are sent with `last = false`: `OrderRemoved` with reason `Modified` inside `modify_order` and `OrderRemoved` with reason `Replaced` inside `replace_order`.
+* Today only two events are sent with `last = false`: `OrderRemoved` with reason `Modified` inside `apply_modify` and `OrderRemoved` with reason `Replaced` inside `apply_replace`.
 
 ## Rules
 

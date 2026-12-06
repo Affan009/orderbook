@@ -36,29 +36,34 @@ public:
     OrderBook();
     explicit OrderBook(OrderBookListener& listener);
 
-    [[nodiscard]] AddResult add_order(
+    // Trader calls (decision 0018): requests that may trade.
+    [[nodiscard]] SubmitResult submit_order(const OrderRequest& request);
+    [[nodiscard]] CancelResult cancel_order(core::OrderId id);
+
+    // Feed calls: copy what a feed reported; these never trade.
+    [[nodiscard]] ApplyAddResult apply_add(
         core::OrderId id,
         core::Side side,
         core::Price price,
         core::Qty qty,
         core::Timestamp arrival_time
     );
-    [[nodiscard]] CancelResult cancel_order(core::OrderId id);
-    [[nodiscard]] ModifyResult modify_order(
+    [[nodiscard]] ApplyCancelResult apply_cancel(core::OrderId id);
+    [[nodiscard]] ApplyModifyResult apply_modify(
         core::OrderId id,
         core::Price new_price,
         core::Qty new_qty,
         core::Timestamp time
     );
-    [[nodiscard]] ReduceResult reduce_order(core::OrderId id, core::Qty by);
-    [[nodiscard]] ReplaceResult replace_order(
+    [[nodiscard]] ApplyReduceResult apply_reduce(core::OrderId id, core::Qty by);
+    [[nodiscard]] ApplyReplaceResult apply_replace(
         core::OrderId old_id,
         core::OrderId new_id,
         core::Price new_price,
         core::Qty new_qty,
         core::Timestamp time
     );
-    [[nodiscard]] SubmitResult submit_order(const OrderRequest& request);
+
     [[nodiscard]] bool is_crossed() const;
 
     std::optional<Order> find_order(core::OrderId id) const;

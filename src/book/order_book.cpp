@@ -74,7 +74,7 @@ Order OrderBook::reduce_resting(Level::iterator order_it, core::Qty by) {
     return *order_it;
 }
 
-AddResult OrderBook::add_order(
+ApplyAddResult OrderBook::apply_add(
     core::OrderId id,
     core::Side side,
     core::Price price,
@@ -83,16 +83,16 @@ AddResult OrderBook::add_order(
 ) {
     assert(!in_callback_ && "Listener must not call back into the order book");
 
-    if (qty == core::Qty{0}) return reject(Operation::Add, id, AddResult::ZeroQuantity);
+    if (qty == core::Qty{0}) return reject(Operation::ApplyAdd, id, ApplyAddResult::ZeroQuantity);
     if (orders_by_id_.contains(id)) {
-        return reject(Operation::Add, id, AddResult::DuplicateOrderId);
+        return reject(Operation::ApplyAdd, id, ApplyAddResult::DuplicateOrderId);
     }
 
     insert_resting(Order{id, side, price, qty, arrival_time});
     send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = id, .side = side, .price = price,
                     .qty = qty, .last = true});
 
-    return AddResult::Accepted;
+    return ApplyAddResult::Accepted;
 }
 
 CancelResult OrderBook::cancel_order(core::OrderId id) {
@@ -110,7 +110,22 @@ CancelResult OrderBook::cancel_order(core::OrderId id) {
     return CancelResult::Cancelled;
 }
 
-ModifyResult OrderBook::modify_order(
+ApplyCancelResult OrderBook::apply_cancel(core::OrderId id) {
+    assert(!in_callback_ && "Listener must not call back into the order book");
+
+    const auto map_it = orders_by_id_.find(id);
+    if (map_it == orders_by_id_.end()) {
+        return reject(Operation::ApplyCancel, id, ApplyCancelResult::UnknownOrderId);
+    }
+
+    const Order removed = remove_resting(map_it->second);
+    send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id, .side = removed.side,
+                      .price = removed.price, .qty = removed.qty,
+                      .reason = RemoveReason::Cancelled, .last = true});
+    return ApplyCancelResult::Cancelled;
+}
+
+ApplyModifyResult OrderBook::apply_modify(
     core::OrderId id,
     core::Price new_price,
     core::Qty new_qty,
@@ -120,9 +135,11 @@ ModifyResult OrderBook::modify_order(
 
     const auto map_it = orders_by_id_.find(id);
     if (map_it == orders_by_id_.end()) {
-        return reject(Operation::Modify, id, ModifyResult::UnknownOrderId);
+        return reject(Operation::ApplyModify, id, ApplyModifyResult::UnknownOrderId);
     }
-    if (new_qty == core::Qty{0}) return reject(Operation::Modify, id, ModifyResult::ZeroQuantity);
+    if (new_qty == core::Qty{0}) {
+        return reject(Operation::ApplyModify, id, ApplyModifyResult::ZeroQuantity);
+    }
 
     const auto order_it = map_it->second;
 
@@ -153,17 +170,19 @@ ModifyResult OrderBook::modify_order(
                         .price = new_price, .qty = new_qty, .last = true});
     }
 
-    return ModifyResult::Modified;
+    return ApplyModifyResult::Modified;
 }
 
-ReduceResult OrderBook::reduce_order(core::OrderId id, core::Qty by) {
+ApplyReduceResult OrderBook::apply_reduce(core::OrderId id, core::Qty by) {
     assert(!in_callback_ && "Listener must not call back into the order book");
 
     const auto map_it = orders_by_id_.find(id);
     if (map_it == orders_by_id_.end()) {
-        return reject(Operation::Reduce, id, ReduceResult::UnknownOrderId);
+        return reject(Operation::ApplyReduce, id, ApplyReduceResult::UnknownOrderId);
     }
-    if (by == core::Qty{0}) return reject(Operation::Reduce, id, ReduceResult::ZeroQuantity);
+    if (by == core::Qty{0}) {
+        return reject(Operation::ApplyReduce, id, ApplyReduceResult::ZeroQuantity);
+    }
 
     const auto order_it = map_it->second;
 
@@ -173,17 +192,17 @@ ReduceResult OrderBook::reduce_order(core::OrderId id, core::Qty by) {
         send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id, .side = removed.side,
                           .price = removed.price, .qty = removed.qty,
                           .reason = RemoveReason::Reduced, .last = true});
-        return ReduceResult::Removed;
+        return ApplyReduceResult::Removed;
     }
 
     const Order reduced = reduce_resting(order_it, by);
     send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id, .side = reduced.side,
                       .price = reduced.price, .qty = reduced.qty, .by = by,
                       .reason = ReduceReason::Reduced, .last = true});
-    return ReduceResult::Reduced;
+    return ApplyReduceResult::Reduced;
 }
 
-ReplaceResult OrderBook::replace_order(
+ApplyReplaceResult OrderBook::apply_replace(
     core::OrderId old_id,
     core::OrderId new_id,
     core::Price new_price,
@@ -194,13 +213,13 @@ ReplaceResult OrderBook::replace_order(
 
     const auto map_it = orders_by_id_.find(old_id);
     if (map_it == orders_by_id_.end()) {
-        return reject(Operation::Replace, old_id, ReplaceResult::UnknownOrderId);
+        return reject(Operation::ApplyReplace, old_id, ApplyReplaceResult::UnknownOrderId);
     }
     if (new_qty == core::Qty{0}) {
-        return reject(Operation::Replace, old_id, ReplaceResult::ZeroQuantity);
+        return reject(Operation::ApplyReplace, old_id, ApplyReplaceResult::ZeroQuantity);
     }
     if (new_id != old_id && orders_by_id_.contains(new_id)) {
-        return reject(Operation::Replace, old_id, ReplaceResult::DuplicateOrderId);
+        return reject(Operation::ApplyReplace, old_id, ApplyReplaceResult::DuplicateOrderId);
     }
 
     const auto order_it = map_it->second;
@@ -215,7 +234,7 @@ ReplaceResult OrderBook::replace_order(
     send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = new_id, .side = removed.side,
                     .price = new_price, .qty = new_qty, .last = true});
 
-    return ReplaceResult::Replaced;
+    return ApplyReplaceResult::Replaced;
 }
 
 SubmitResult OrderBook::submit_order(const OrderRequest& request) {

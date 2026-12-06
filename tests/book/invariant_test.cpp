@@ -6,7 +6,7 @@
 
 using namespace std::chrono_literals;
 using namespace orderbook::core;
-using orderbook::book::AddResult;
+using orderbook::book::ApplyAddResult;
 using orderbook::book::InvariantViolation;
 using orderbook::book::OrderBook;
 
@@ -40,14 +40,14 @@ void expect_healthy(const OrderBook& book) {
 class InvariantBook : public ::testing::Test {
 protected:
     void SetUp() override {
-        ASSERT_EQ(book.add_order(OrderId{1}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns}),
-                  AddResult::Accepted);
-        ASSERT_EQ(book.add_order(OrderId{2}, Side::Buy, Price{18742}, Qty{200}, Timestamp{2ns}),
-                  AddResult::Accepted);
-        ASSERT_EQ(book.add_order(OrderId{3}, Side::Buy, Price{18740}, Qty{50}, Timestamp{3ns}),
-                  AddResult::Accepted);
-        ASSERT_EQ(book.add_order(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{4ns}),
-                  AddResult::Accepted);
+        ASSERT_EQ(book.apply_add(OrderId{1}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns}),
+                  ApplyAddResult::Accepted);
+        ASSERT_EQ(book.apply_add(OrderId{2}, Side::Buy, Price{18742}, Qty{200}, Timestamp{2ns}),
+                  ApplyAddResult::Accepted);
+        ASSERT_EQ(book.apply_add(OrderId{3}, Side::Buy, Price{18740}, Qty{50}, Timestamp{3ns}),
+                  ApplyAddResult::Accepted);
+        ASSERT_EQ(book.apply_add(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{4ns}),
+                  ApplyAddResult::Accepted);
     }
 
     OrderBook book;
@@ -60,58 +60,58 @@ TEST(Invariants, EmptyBookIsHealthy) {
     expect_healthy(book);
 }
 
-TEST_F(InvariantBook, HealthyAfterAdds) { expect_healthy(book); }
+TEST_F(InvariantBook, HealthyAfterApplyAdds) { expect_healthy(book); }
 
-TEST_F(InvariantBook, HealthyAfterCancellingFrontOfQueue) {
-    ASSERT_EQ(book.cancel_order(OrderId{1}), orderbook::book::CancelResult::Cancelled);
+TEST_F(InvariantBook, HealthyAfterApplyCancelOfFrontOfQueue) {
+    ASSERT_EQ(book.apply_cancel(OrderId{1}), orderbook::book::ApplyCancelResult::Cancelled);
     expect_healthy(book);
 }
 
-TEST_F(InvariantBook, HealthyAfterCancellingLastOrderAtLevel) {
-    ASSERT_EQ(book.cancel_order(OrderId{3}), orderbook::book::CancelResult::Cancelled);
+TEST_F(InvariantBook, HealthyAfterApplyCancelOfLastOrderAtLevel) {
+    ASSERT_EQ(book.apply_cancel(OrderId{3}), orderbook::book::ApplyCancelResult::Cancelled);
     expect_healthy(book);
 }
 
-TEST_F(InvariantBook, HealthyAfterModifyKeepingPlace) {
-    ASSERT_EQ(book.modify_order(OrderId{1}, Price{18742}, Qty{60}, Timestamp{5ns}),
-              orderbook::book::ModifyResult::Modified);
+TEST_F(InvariantBook, HealthyAfterApplyModifyKeepingPlace) {
+    ASSERT_EQ(book.apply_modify(OrderId{1}, Price{18742}, Qty{60}, Timestamp{5ns}),
+              orderbook::book::ApplyModifyResult::Modified);
     expect_healthy(book);
 }
 
-TEST_F(InvariantBook, HealthyAfterModifyIncreasingQty) {
-    ASSERT_EQ(book.modify_order(OrderId{1}, Price{18742}, Qty{150}, Timestamp{5ns}),
-              orderbook::book::ModifyResult::Modified);
+TEST_F(InvariantBook, HealthyAfterApplyModifyIncreasingQty) {
+    ASSERT_EQ(book.apply_modify(OrderId{1}, Price{18742}, Qty{150}, Timestamp{5ns}),
+              orderbook::book::ApplyModifyResult::Modified);
     expect_healthy(book);
 }
 
-TEST_F(InvariantBook, HealthyAfterModifyMovingOnlyOrderToNewPrice) {
-    ASSERT_EQ(book.modify_order(OrderId{3}, Price{18741}, Qty{50}, Timestamp{5ns}),
-              orderbook::book::ModifyResult::Modified);
+TEST_F(InvariantBook, HealthyAfterApplyModifyMovingOnlyOrderToNewPrice) {
+    ASSERT_EQ(book.apply_modify(OrderId{3}, Price{18741}, Qty{50}, Timestamp{5ns}),
+              orderbook::book::ApplyModifyResult::Modified);
     expect_healthy(book);
 }
 
-TEST_F(InvariantBook, HealthyAfterReduce) {
-    ASSERT_EQ(book.reduce_order(OrderId{2}, Qty{50}), orderbook::book::ReduceResult::Reduced);
+TEST_F(InvariantBook, HealthyAfterApplyReduce) {
+    ASSERT_EQ(book.apply_reduce(OrderId{2}, Qty{50}), orderbook::book::ApplyReduceResult::Reduced);
     expect_healthy(book);
 }
 
-TEST_F(InvariantBook, HealthyAfterReduceRemovingOrder) {
-    ASSERT_EQ(book.reduce_order(OrderId{3}, Qty{50}), orderbook::book::ReduceResult::Removed);
+TEST_F(InvariantBook, HealthyAfterApplyReduceRemovingOrder) {
+    ASSERT_EQ(book.apply_reduce(OrderId{3}, Qty{50}), orderbook::book::ApplyReduceResult::Removed);
     expect_healthy(book);
 }
 
-TEST_F(InvariantBook, HealthyAfterReplace) {
-    ASSERT_EQ(book.replace_order(OrderId{1}, OrderId{20}, Price{18743}, Qty{100}, Timestamp{5ns}),
-              orderbook::book::ReplaceResult::Replaced);
+TEST_F(InvariantBook, HealthyAfterApplyReplace) {
+    ASSERT_EQ(book.apply_replace(OrderId{1}, OrderId{20}, Price{18743}, Qty{100}, Timestamp{5ns}),
+              orderbook::book::ApplyReplaceResult::Replaced);
     expect_healthy(book);
 }
 
 TEST_F(InvariantBook, HealthyAfterRejectedOperations) {
-    ASSERT_EQ(book.add_order(OrderId{1}, Side::Sell, Price{18750}, Qty{10}, Timestamp{5ns}),
-              AddResult::DuplicateOrderId);
-    ASSERT_EQ(book.cancel_order(OrderId{99}), orderbook::book::CancelResult::UnknownOrderId);
-    ASSERT_EQ(book.modify_order(OrderId{1}, Price{18742}, Qty{0}, Timestamp{6ns}),
-              orderbook::book::ModifyResult::ZeroQuantity);
+    ASSERT_EQ(book.apply_add(OrderId{1}, Side::Sell, Price{18750}, Qty{10}, Timestamp{5ns}),
+              ApplyAddResult::DuplicateOrderId);
+    ASSERT_EQ(book.apply_cancel(OrderId{99}), orderbook::book::ApplyCancelResult::UnknownOrderId);
+    ASSERT_EQ(book.apply_modify(OrderId{1}, Price{18742}, Qty{0}, Timestamp{6ns}),
+              orderbook::book::ApplyModifyResult::ZeroQuantity);
     expect_healthy(book);
 }
 

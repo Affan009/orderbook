@@ -21,8 +21,8 @@
 
 using namespace std::chrono_literals;
 using namespace orderbook::core;
-using orderbook::book::AddResult;
-using orderbook::book::CancelResult;
+using orderbook::book::ApplyAddResult;
+using orderbook::book::ApplyCancelResult;
 using orderbook::book::EndReason;
 using orderbook::book::Operation;
 using orderbook::book::OrderAccepted;
@@ -55,7 +55,7 @@ protected:
     // forgets its event, so each test's list holds only what submit sent. The sequence number
     // still moves on: one setup order uses seq 1, two use 1 and 2.
     void rest(OrderId id, Side side, Price price, Qty qty, Timestamp time) {
-        ASSERT_EQ(book.add_order(id, side, price, qty, time), AddResult::Accepted);
+        ASSERT_EQ(book.apply_add(id, side, price, qty, time), ApplyAddResult::Accepted);
         recorder.events.clear();
     }
 
@@ -460,7 +460,7 @@ TEST_F(SubmitBook, DuplicateIdIsRejectedBeforeAnyTrade) {
 }
 
 // ---------- is_crossed() (decision 0016) ----------
-// add_order is the book-builder entry: it never matches, so it can build a crossed book on purpose.
+// apply_add is the book-builder entry: it never matches, so it can build a crossed book on purpose.
 // That is how these tests prove the check can say "crossed" (a check never seen to fire proves
 // nothing, docs/conventions.md "Safety nets must be proven").
 
@@ -471,50 +471,50 @@ TEST(CrossedCheck, EmptyBookIsNotCrossed) {
 
 TEST(CrossedCheck, OneSidedBookIsNotCrossed) {
     OrderBook book;
-    ASSERT_EQ(book.add_order(OrderId{1}, Side::Buy, Price{18745}, Qty{100}, Timestamp{1ns}),
-              AddResult::Accepted);
+    ASSERT_EQ(book.apply_add(OrderId{1}, Side::Buy, Price{18745}, Qty{100}, Timestamp{1ns}),
+              ApplyAddResult::Accepted);
     EXPECT_FALSE(book.is_crossed());
 }
 
 TEST(CrossedCheck, BidBelowAskIsNotCrossed) {
     OrderBook book;
-    ASSERT_EQ(book.add_order(OrderId{1}, Side::Buy, Price{18744}, Qty{100}, Timestamp{1ns}),
-              AddResult::Accepted);
-    ASSERT_EQ(book.add_order(OrderId{2}, Side::Sell, Price{18745}, Qty{75}, Timestamp{2ns}),
-              AddResult::Accepted);
+    ASSERT_EQ(book.apply_add(OrderId{1}, Side::Buy, Price{18744}, Qty{100}, Timestamp{1ns}),
+              ApplyAddResult::Accepted);
+    ASSERT_EQ(book.apply_add(OrderId{2}, Side::Sell, Price{18745}, Qty{75}, Timestamp{2ns}),
+              ApplyAddResult::Accepted);
     EXPECT_FALSE(book.is_crossed());
 }
 
 // Bid equal to ask ("locked") counts: those two orders should have traded.
 TEST(CrossedCheck, LockedBookCountsAsCrossed) {
     OrderBook book;
-    ASSERT_EQ(book.add_order(OrderId{1}, Side::Buy, Price{18745}, Qty{100}, Timestamp{1ns}),
-              AddResult::Accepted);
-    ASSERT_EQ(book.add_order(OrderId{2}, Side::Sell, Price{18745}, Qty{75}, Timestamp{2ns}),
-              AddResult::Accepted);
+    ASSERT_EQ(book.apply_add(OrderId{1}, Side::Buy, Price{18745}, Qty{100}, Timestamp{1ns}),
+              ApplyAddResult::Accepted);
+    ASSERT_EQ(book.apply_add(OrderId{2}, Side::Sell, Price{18745}, Qty{75}, Timestamp{2ns}),
+              ApplyAddResult::Accepted);
     EXPECT_TRUE(book.is_crossed());
 }
 
 TEST(CrossedCheck, BidAboveAskIsCrossed) {
     OrderBook book;
-    ASSERT_EQ(book.add_order(OrderId{1}, Side::Buy, Price{18746}, Qty{100}, Timestamp{1ns}),
-              AddResult::Accepted);
-    ASSERT_EQ(book.add_order(OrderId{2}, Side::Sell, Price{18745}, Qty{75}, Timestamp{2ns}),
-              AddResult::Accepted);
+    ASSERT_EQ(book.apply_add(OrderId{1}, Side::Buy, Price{18746}, Qty{100}, Timestamp{1ns}),
+              ApplyAddResult::Accepted);
+    ASSERT_EQ(book.apply_add(OrderId{2}, Side::Sell, Price{18745}, Qty{75}, Timestamp{2ns}),
+              ApplyAddResult::Accepted);
     EXPECT_TRUE(book.is_crossed());
 }
 
 // Crossed is a market-state rule, not a broken structure: check_invariants() still passes on a
 // crossed book (decision 0016), and cancelling the crossing bid un-crosses it.
-TEST(CrossedCheck, CrossedBookPassesTheStructuralCheckAndCancelUncrossesIt) {
+TEST(CrossedCheck, CrossedBookPassesTheStructuralCheckAndApplyCancelUncrossesIt) {
     OrderBook book;
-    ASSERT_EQ(book.add_order(OrderId{1}, Side::Buy, Price{18746}, Qty{100}, Timestamp{1ns}),
-              AddResult::Accepted);
-    ASSERT_EQ(book.add_order(OrderId{2}, Side::Sell, Price{18745}, Qty{75}, Timestamp{2ns}),
-              AddResult::Accepted);
+    ASSERT_EQ(book.apply_add(OrderId{1}, Side::Buy, Price{18746}, Qty{100}, Timestamp{1ns}),
+              ApplyAddResult::Accepted);
+    ASSERT_EQ(book.apply_add(OrderId{2}, Side::Sell, Price{18745}, Qty{75}, Timestamp{2ns}),
+              ApplyAddResult::Accepted);
     ASSERT_TRUE(book.is_crossed());
     EXPECT_EQ(book.check_invariants(), std::nullopt);
 
-    ASSERT_EQ(book.cancel_order(OrderId{1}), CancelResult::Cancelled);
+    ASSERT_EQ(book.apply_cancel(OrderId{1}), ApplyCancelResult::Cancelled);
     EXPECT_FALSE(book.is_crossed());
 }

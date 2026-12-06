@@ -17,12 +17,14 @@ enum class ReduceReason : std::uint8_t { Reduced, Modified, Filled };
 // Tells the reason an order ended without ever resting in the book.
 enum class EndReason : std::uint8_t { Filled };
 
-// Tells which call a rejection came from.
-enum class Operation : std::uint8_t { Add, Cancel, Modify, Reduce, Replace, Submit };
+// Tells which call a rejection came from (Modify: the trader's modify_order, built at 3.6).
+enum class Operation : std::uint8_t {
+    Submit, Modify, Cancel, ApplyAdd, ApplyModify, ApplyReplace, ApplyReduce, ApplyCancel
+};
 
-// Holds the result value the rejected call returned: one of the six result enums.
-using RejectReason = std::variant<AddResult, CancelResult, ModifyResult,
-                                  ReduceResult, ReplaceResult, SubmitResult>;
+// Holds the result value the rejected call returned: one of the seven result enums.
+using RejectReason = std::variant<SubmitResult, CancelResult, ApplyAddResult, ApplyCancelResult,
+                                  ApplyModifyResult, ApplyReduceResult, ApplyReplaceResult>;
 
 // An order joined the book.
 struct OrderAdded {
