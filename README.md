@@ -39,6 +39,7 @@ ctest --preset <preset>
 * `docs/design/core.md`: value types.
 * `docs/design/book.md`: storage, operations, invariant checker.
 * `docs/design/events.md`: events and the listener.
+* `docs/design/matching.md`: matching rules, the matching loop, crossed books.
 
 ## Project Status
 
@@ -49,7 +50,10 @@ ctest --preset <preset>
 - [x] Text view of the book
 - [x] Invariant checker
 - [x] Events for every change and rejection, sent to a listener
-- [ ] Matching (orders that cross the spread)
+- [x] Matching (orders that cross the spread): price-time priority, partial fills, sweeps across levels
+- [ ] Executions reported by a feed
+- [ ] A trader's modify that trades when it crosses
+- [ ] Timestamps on events
 - [ ] Market, IOC and FOK orders
 - [ ] Benchmarks
 
