@@ -89,6 +89,22 @@ private:
     // Returns the order after the cut.
     Order reduce_resting(Level::iterator order_it, core::Qty by);
 
+    // The four storage operations matching uses (decision 0017); `side` is the resting side.
+    // A copy of the front order of that side's best level, or nothing if the side is empty.
+    std::optional<Order> best_front(core::Side side) const;
+
+    // Removes that front order (and its level if it empties). The side must not be empty.
+    // Returns the removed order.
+    Order remove_front(core::Side side);
+
+    // Shrinks that front order by `by` (less than its quantity); it keeps its place.
+    // The side must not be empty. Returns the order after the cut.
+    Order reduce_front(core::Side side, core::Qty by);
+
+    // Trades the request against the other side, best price first and oldest first within a level,
+    // until it is filled or the next price is beyond its limit. Returns the quantity left.
+    core::Qty match_orders(const OrderRequest& request);
+
     // Hands one event to the listener, with in_callback_ set for the duration of the call.
     template <typename Event>
     void send(const Event& event);

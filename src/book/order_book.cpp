@@ -74,6 +74,31 @@ Order OrderBook::reduce_resting(Level::iterator order_it, core::Qty by) {
     return *order_it;
 }
 
+std::optional<Order> OrderBook::best_front(core::Side side) const {
+    const bool is_buy = (side == core::Side::Buy);
+    const bool side_empty = is_buy ? bids_.empty() : asks_.empty();
+    if (side_empty) return std::nullopt;
+
+    const Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
+    return *level.begin();
+}
+
+Order OrderBook::remove_front(core::Side side) {
+    const bool is_buy = (side == core::Side::Buy);
+    assert(!(is_buy ? bids_.empty() : asks_.empty()) && "remove_front needs an order on that side");
+
+    Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
+    return remove_resting(level.front());
+}
+
+Order OrderBook::reduce_front(core::Side side, core::Qty by) {
+    const bool is_buy = (side == core::Side::Buy);
+    assert(!(is_buy ? bids_.empty() : asks_.empty()) && "reduce_front needs an order on that side");
+
+    Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
+    return reduce_resting(level.front(), by);
+}
+
 ApplyAddResult OrderBook::apply_add(
     core::OrderId id,
     core::Side side,
@@ -251,43 +276,7 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
                        .side = request.side, .price = request.price, .qty = request.qty,
                        .arrival_time = request.arrival_time, .last = false});
 
-    const bool is_buy = (request.side == core::Side::Buy);
-    const auto best = is_buy ? best_ask() : best_bid();
-    const bool crosses = best.has_value() &&
-                         (is_buy ? request.price >= *best : request.price <= *best);
-
-    core::Qty remaining_qty = request.qty;
-
-    if (crosses) {
-        Level& level = is_buy ? asks_.begin()->second : bids_.begin()->second;
-        const auto maker_it = level.front();
-
-        const core::Qty fill = std::min(remaining_qty, maker_it->qty);
-
-        send(Trade{.seq = core::SeqNum{next_seq_++}, .maker_id = maker_it->id,
-                   .taker_id = request.id, .aggressor = request.side,
-                   .price = maker_it->price, .qty = fill, .last = false});
-
-        if (fill == maker_it->qty) {
-            // The maker is used up. remove_resting may erase the level, so `level` and
-            // `maker_it` must not be used after this line; `maker` is a copy.
-            const Order maker = remove_resting(maker_it);
-            send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = maker.id,
-                              .side = maker.side, .price = maker.price,
-                              .qty = maker.qty,
-                              .reason = RemoveReason::Filled, .last = false});
-        } else {
-            // The maker keeps the rest and its place in the queue.
-            const Order maker = reduce_resting(maker_it, fill);
-            send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = maker.id,
-                              .side = maker.side, .price = maker.price,
-                              .qty = maker.qty,
-                              .by = fill,
-                              .reason = ReduceReason::Filled, .last = false});
-        }
-
-        remaining_qty -= fill;
-    }
+    const core::Qty remaining_qty = match_orders(request);
 
     if (remaining_qty > core::Qty{0}) {
         insert_resting(Order{.id = request.id, .side = request.side,
@@ -306,6 +295,45 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
                     .reason = EndReason::Filled, .last = true});
     assert(!is_crossed() && "Book must be uncrossed");
     return SubmitResult::Filled;
+}
+
+core::Qty OrderBook::match_orders(const OrderRequest& request) {
+    const bool is_buy = (request.side == core::Side::Buy);
+    const core::Side maker_side = is_buy ? core::Side::Sell : core::Side::Buy;
+    core::Qty remaining_qty = request.qty;
+
+    while (remaining_qty > core::Qty{0}) {
+        const auto maker = best_front(maker_side);
+        if (!maker.has_value()) break;
+        if (is_buy ? request.price < maker->price : request.price > maker->price) break;
+
+        const core::Qty fill = std::min(remaining_qty, maker->qty);
+
+        send(Trade{.seq = core::SeqNum{next_seq_++}, .maker_id = maker->id,
+                   .taker_id = request.id, .aggressor = request.side,
+                   .price = maker->price, .qty = fill, .last = false});
+
+        if (fill == maker->qty) {
+            // The maker is used up.
+            const Order removed = remove_front(maker_side);
+            send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
+                              .side = removed.side, .price = removed.price,
+                              .qty = removed.qty,
+                              .reason = RemoveReason::Filled, .last = false});
+        } else {
+            // The maker keeps the rest and its place in the queue.
+            const Order reduced = reduce_front(maker_side, fill);
+            send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
+                              .side = reduced.side, .price = reduced.price,
+                              .qty = reduced.qty,
+                              .by = fill,
+                              .reason = ReduceReason::Filled, .last = false});
+        }
+
+        remaining_qty -= fill;
+    }
+
+    return remaining_qty;
 }
 
 bool OrderBook::is_crossed() const {

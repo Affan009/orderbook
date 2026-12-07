@@ -1,15 +1,28 @@
 #pragma once
 
-// Utilities for the book tests: readable printing of every event and result,
-// and a listener that records every event in order.
+// Utilities for the book tests: readable printing of every event and result, a listener that
+// records every event in order, and the shared setup for the matching tests.
 
+#include <optional>
 #include <ostream>
 #include <variant>
 #include <vector>
 
+#include <gtest/gtest.h>
+
 #include "orderbook/book/order_book.hpp"
 
 // ---------- Readable failure messages ----------
+// Prices, ids, sequence numbers (StrongType) and quantities (Qty, its own class) print as their
+// number (10006, not raw bytes), also inside a std::optional such as best_ask()'s.
+namespace orderbook::core {
+template <typename Tag>
+void PrintTo(const StrongType<Tag>& value, std::ostream* os) {
+    *os << value.value();
+}
+inline void PrintTo(Qty qty, std::ostream* os) { *os << qty.value(); }
+} // namespace orderbook::core
+
 // GoogleTest prints unknown structs as raw bytes. These overloads make a failing comparison show
 // the fields. They must live in the events' namespace so GoogleTest finds them, and they are
 // `inline` because this header is included by more than one test file.
@@ -88,6 +101,29 @@ public:
     void on_ended(const OrderEnded& e) noexcept override { events.emplace_back(e); }
 
     std::vector<orderbook::book::BookEvent> events;
+};
+
+// Shared setup for the matching tests (submit_test, sweep_test): a book with a recording listener.
+class MatchingBook : public ::testing::Test {
+protected:
+    // Puts a resting order on the book through the book-builder entry (tested in Phase 2), then
+    // forgets its event, so each test's list holds only what submit sent. The sequence number
+    // still moves on: one setup order uses seq 1, two use 1 and 2.
+    void rest(orderbook::core::OrderId id, orderbook::core::Side side, orderbook::core::Price price,
+              orderbook::core::Qty qty, orderbook::core::Timestamp time) {
+        ASSERT_EQ(book.apply_add(id, side, price, qty, time),
+                  orderbook::book::ApplyAddResult::Accepted);
+        recorder.events.clear();
+    }
+
+    // After every submit: the book is not crossed (decision 0016) and its structure is intact.
+    void expect_sound_book() const {
+        EXPECT_FALSE(book.is_crossed());
+        EXPECT_EQ(book.check_invariants(), std::nullopt);
+    }
+
+    RecordingListener recorder;
+    orderbook::book::OrderBook book{recorder};
 };
 
 } // namespace test_utils
