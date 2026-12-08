@@ -31,6 +31,12 @@ using Price = StrongType<struct PriceTag>;
 // They are used for cancelling or modifying an order.
 using OrderId = StrongType<struct OrderIdTag>;
 
+// Never a real order id: stands for "no order" (a trade's unknown taker).
+inline constexpr OrderId no_order_id{0};
+
+// An identifier for trades, a later correction or bust can refer to it.
+using TradeId = StrongType<struct TradeIdTag>;
+
 // Qty type counts the number of lots in steps of lot size. It is never negative!
 class Qty {
 public:
@@ -51,8 +57,9 @@ private:
 constexpr Qty operator+(Qty a, Qty b) { a += b; return a; }
 constexpr Qty operator-(Qty a, Qty b) { a -= b; return a; }
 
-// Side clarifies the side of the order and what it can be matched to.
-enum class Side : std::uint8_t { Buy, Sell };
+// Side clarifies the side of the order (Buy or Sell).
+// No order has the "None" value, only a trade with no aggressor.
+enum class Side : std::uint8_t { Buy, Sell, None };
 
 // Timestamp is the arrival time of an order, measured in nanoseconds.
 // The exchange provides this to the orderbook.
