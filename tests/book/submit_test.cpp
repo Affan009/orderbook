@@ -1,7 +1,7 @@
-// Step 3.2: submit, the matcher's entry point (decisions 0011, 0013-0016).
-// One taker meets at most one maker here; walking several makers and levels is step 3.3.
+// submit_order, the matcher's entry point.
+// One taker meets at most one maker here; several makers and levels are in sweep_test.cpp.
 //
-// Every expected event list below is worked by hand from the decision records:
+// Every expected event list below is worked by hand from these rules:
 // - a submit that is refused sends only OrderRejected (nothing was accepted, nothing changed);
 // - otherwise: OrderAccepted (the whole request), then for the one maker touched a Trade at the
 //   maker's price followed by the maker's book change (OrderRemoved or OrderReduced, reason
@@ -451,7 +451,7 @@ TEST_F(SubmitBook, DuplicateIdIsRejectedBeforeAnyTrade) {
     expect_sound_book();
 }
 
-// Decision 0020: id 0 (no_order_id) and Side::None are sentinels that mean "no order" and "no side"
+// Id 0 (no_order_id) and Side::None are sentinels that mean "no order" and "no side"
 // inside a Trade. If a real order could carry them, a trade's "unknown taker" would be confused
 // with that order. So submit refuses both, like any other bad request: only OrderRejected, no
 // change.
@@ -486,7 +486,7 @@ TEST_F(SubmitBook, SideNoneIsRejectedAndChangesNothing) {
     expect_sound_book();
 }
 
-// ---------- Trade ids (decision 0020) ----------
+// ---------- Trade ids ----------
 // The book numbers its trades 1, 2, 3, ... for its whole life, not per call: a trade id names one
 // trade forever, so a later correction can point at it. Two asks; two separate buys each take one.
 
@@ -508,7 +508,7 @@ TEST_F(SubmitBook, TradeIdsCountOnAcrossCalls) {
     expect_sound_book();
 }
 
-// ---------- is_crossed() (decision 0016) ----------
+// ---------- is_crossed() ----------
 // apply_add is the book-builder entry: it never matches, so it can build a crossed book on purpose.
 // That is how these tests prove the check can say "crossed" (a check never seen to fire proves
 // nothing, docs/conventions.md "Safety nets must be proven").
@@ -554,7 +554,7 @@ TEST(CrossedCheck, BidAboveAskIsCrossed) {
 }
 
 // Crossed is a market-state rule, not a broken structure: check_invariants() still passes on a
-// crossed book (decision 0016), and cancelling the crossing bid un-crosses it.
+// crossed book, and cancelling the crossing bid un-crosses it.
 TEST(CrossedCheck, CrossedBookPassesTheStructuralCheckAndApplyCancelUncrossesIt) {
     OrderBook book;
     ASSERT_EQ(book.apply_add(OrderId{1}, Side::Buy, Price{18746}, Qty{100}, Timestamp{1ns}),

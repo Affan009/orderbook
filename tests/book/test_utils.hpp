@@ -50,7 +50,7 @@ inline void PrintTo(const OrderRejected& e, std::ostream* os) {
     std::visit([os](auto value) { *os << static_cast<int>(value); }, e.reason);
     *os << ") last=" << e.last << "}";
 }
-// An unknown taker prints as "none" (no_order_id, decision 0020); the aggressor prints as 0 Buy,
+// An unknown taker (no_order_id) prints as "none"; the aggressor prints as 0 Buy,
 // 1 Sell, 2 None.
 inline void PrintTo(const Trade& e, std::ostream* os) {
     *os << "Trade{seq=" << e.seq.value() << " trade=" << e.trade_id.value()
@@ -84,6 +84,16 @@ inline void PrintTo(SubmitResult r, std::ostream* os) {
     }
     *os << "SubmitResult(" << static_cast<int>(r) << ")";
 }
+inline void PrintTo(ApplyExecuteResult r, std::ostream* os) {
+    switch (r) {
+        case ApplyExecuteResult::PartiallyFilled: *os << "PartiallyFilled"; return;
+        case ApplyExecuteResult::Filled: *os << "Filled"; return;
+        case ApplyExecuteResult::Overfilled: *os << "Overfilled"; return;
+        case ApplyExecuteResult::UnknownOrderId: *os << "UnknownOrderId"; return;
+        case ApplyExecuteResult::ZeroQuantity: *os << "ZeroQuantity"; return;
+    }
+    *os << "ApplyExecuteResult(" << static_cast<int>(r) << ")";
+}
 } // namespace orderbook::book
 
 namespace test_utils {
@@ -113,7 +123,7 @@ public:
 // Shared setup for the matching tests (submit_test, sweep_test): a book with a recording listener.
 class MatchingBook : public ::testing::Test {
 protected:
-    // Puts a resting order on the book through the book-builder entry (tested in Phase 2), then
+    // Puts a resting order on the book through the book-builder entry (tested on its own), then
     // forgets its event, so each test's list holds only what submit sent. The sequence number
     // still moves on: one setup order uses seq 1, two use 1 and 2.
     void rest(orderbook::core::OrderId id, orderbook::core::Side side, orderbook::core::Price price,
@@ -123,7 +133,7 @@ protected:
         recorder.events.clear();
     }
 
-    // After every submit: the book is not crossed (decision 0016) and its structure is intact.
+    // After every submit: the book is not crossed and its structure is intact.
     void expect_sound_book() const {
         EXPECT_FALSE(book.is_crossed());
         EXPECT_EQ(book.check_invariants(), std::nullopt);

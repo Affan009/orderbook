@@ -19,12 +19,15 @@ enum class EndReason : std::uint8_t { Filled };
 
 // Tells which call a rejection came from (Modify: the trader's modify_order, built at 3.6).
 enum class Operation : std::uint8_t {
-    Submit, Modify, Cancel, ApplyAdd, ApplyModify, ApplyReplace, ApplyReduce, ApplyCancel
+    Submit, Modify, Cancel, ApplyAdd, ApplyModify,
+    ApplyReplace, ApplyReduce, ApplyCancel, ApplyExecute
 };
 
-// Holds the result value the rejected call returned: one of the seven result enums.
-using RejectReason = std::variant<SubmitResult, CancelResult, ApplyAddResult, ApplyCancelResult,
-                                  ApplyModifyResult, ApplyReduceResult, ApplyReplaceResult>;
+// Holds the result value the rejected call returned: one of the eight result enums.
+using RejectReason = std::variant<
+    SubmitResult, CancelResult, ApplyAddResult, ApplyCancelResult,
+    ApplyModifyResult, ApplyReduceResult, ApplyReplaceResult, ApplyExecuteResult
+>;
 
 // An order joined the book.
 struct OrderAdded {

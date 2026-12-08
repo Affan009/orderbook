@@ -36,7 +36,7 @@ public:
     OrderBook();
     explicit OrderBook(OrderBookListener& listener);
 
-    // Trader calls (decision 0018): requests that may trade.
+    // Trader calls: requests that may trade.
     [[nodiscard]] SubmitResult submit_order(const OrderRequest& request);
     [[nodiscard]] CancelResult cancel_order(core::OrderId id);
 
@@ -62,6 +62,13 @@ public:
         core::Price new_price,
         core::Qty new_qty,
         core::Timestamp time
+    );
+    [[nodiscard]] ApplyExecuteResult apply_execute(
+        core::OrderId id,
+        core::Qty executed_qty,
+        core::TradeId trade_id,
+        std::optional<core::Price> price,
+        bool printable
     );
 
     [[nodiscard]] bool is_crossed() const;
@@ -89,7 +96,7 @@ private:
     // Returns the order after the cut.
     Order reduce_resting(Level::iterator order_it, core::Qty by);
 
-    // The four storage operations matching uses (decision 0017); `side` is the resting side.
+    // The four storage operations matching uses; `side` is the resting side.
     // A copy of the front order of that side's best level, or nothing if the side is empty.
     std::optional<Order> best_front(core::Side side) const;
 

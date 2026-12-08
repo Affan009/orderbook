@@ -143,6 +143,7 @@ CancelResult OrderBook::cancel_order(core::OrderId id) {
     return CancelResult::Cancelled;
 }
 
+// Same change as cancel_order, but for a feed's report.
 ApplyCancelResult OrderBook::apply_cancel(core::OrderId id) {
     assert(!in_callback_ && "Listener must not call back into the order book");
 
@@ -273,6 +274,55 @@ ApplyReplaceResult OrderBook::apply_replace(
     return ApplyReplaceResult::Replaced;
 }
 
+ApplyExecuteResult OrderBook::apply_execute(
+    core::OrderId id,
+    core::Qty executed_qty,
+    core::TradeId trade_id,
+    std::optional<core::Price> price,
+    bool printable
+) {
+    assert(!in_callback_ && "Listener must not call back into the order book");
+
+    const auto map_it = orders_by_id_.find(id);
+    if (map_it == orders_by_id_.end()) {
+        return reject(Operation::ApplyExecute, id, ApplyExecuteResult::UnknownOrderId);
+    }
+    if (executed_qty == core::Qty{0}) {
+        return reject(Operation::ApplyExecute, id, ApplyExecuteResult::ZeroQuantity);
+    }
+
+    const auto order_it = map_it->second;
+    // The aggressor took the resting order, so it was on the other side.
+    const core::Side aggressor = (order_it->side == core::Side::Buy) ?
+                                  core::Side::Sell : core::Side::Buy;
+
+    // The feed reports at most what rests; more means the feed overstated.
+    const core::Qty fill_qty = std::min(executed_qty, order_it->qty);
+    const bool overfilled = executed_qty > order_it->qty;
+
+    // Non-printable shares come later in one auction print, so no trade is sent.
+    if (printable) {
+        send(Trade{.seq = core::SeqNum{next_seq_++}, .trade_id = trade_id,
+                   .maker_id = order_it->id, .taker_id = core::no_order_id,
+                   .price = price.value_or(order_it->price), .qty = fill_qty,
+                   .aggressor = aggressor, .last = false});
+    }
+
+    if (fill_qty == order_it->qty) {
+        const Order removed = remove_resting(order_it);
+        send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id, .side = removed.side,
+                          .price = removed.price, .qty = removed.qty,
+                          .reason = RemoveReason::Filled, .last = true});
+        return overfilled ? ApplyExecuteResult::Overfilled : ApplyExecuteResult::Filled;
+    }
+
+    const Order reduced = reduce_resting(order_it, fill_qty);
+    send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id, .side = reduced.side,
+                      .price = reduced.price, .qty = reduced.qty, .by = fill_qty,
+                      .reason = ReduceReason::Filled, .last = true});
+    return ApplyExecuteResult::PartiallyFilled;
+}
+
 SubmitResult OrderBook::submit_order(const OrderRequest& request) {
     assert(!in_callback_ && "Listener must not call back into the order book");
 
@@ -295,6 +345,7 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
 
     const core::Qty remaining_qty = match_orders(request);
 
+    // Whatever is left rests at the taker's own price.
     if (remaining_qty > core::Qty{0}) {
         insert_resting(Order{.id = request.id, .side = request.side,
                              .price = request.price, .qty = remaining_qty,
@@ -321,7 +372,8 @@ core::Qty OrderBook::match_orders(const OrderRequest& request) {
 
     while (remaining_qty > core::Qty{0}) {
         const auto maker = best_front(maker_side);
-        if (!maker.has_value()) break;
+        if (!maker.has_value()) break;  // the other side is empty
+        // The next price is beyond the taker's limit.
         if (is_buy ? request.price < maker->price : request.price > maker->price) break;
 
         const core::Qty fill = std::min(remaining_qty, maker->qty);
@@ -376,6 +428,7 @@ std::optional<core::Qty> OrderBook::queue_ahead(core::OrderId id) const {
     const core::Side side = order_it->side;
     const core::Price price = order_it->price;
 
+    // A resting order's level always exists.
     if (side == core::Side::Buy) {
         const auto level_it = bids_.find(price);
         return level_it->second.qty_ahead(order_it);

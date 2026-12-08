@@ -1,4 +1,4 @@
-// Step 3.3: partial fills and sweeps (decision 0017: one match loop over the storage operations).
+// Partial fills and sweeps: one match loop over the storage operations.
 // A taker now walks makers in priority order: front to back inside a level, then on to the next
 // best level, until it is filled or the next level is beyond its limit. What is left rests at the
 // taker's own limit.
@@ -331,7 +331,7 @@ TEST_F(SweepBook, SellSweepsThreeLevelsAndReducesTheLastMaker) {
     expect_sound_book();
 }
 
-// ---------- Trap tests (Phase 3 brief), each named after the mistake it catches ----------
+// ---------- Trap tests, each named after the mistake it catches ----------
 
 // Trap: a crossing limit that matches one level only. Asks 10 @10005 (id 1), 20 @10006 (id 2).
 // A buy of 30 @10006 reaches both levels, so both makers fill and nothing rests: the book is

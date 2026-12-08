@@ -137,7 +137,7 @@ TEST_F(EventBook, ApplyReduceTakingTheWholeOrderSendsRemoved) {
 }
 
 // Same price, 100 -> 60: the order keeps its place, so this is a reduction by 40, not a removal.
-// The reason is Modified (the call that caused it), not Reduced (decision 0013).
+// The reason is Modified (the call that caused it), not Reduced.
 TEST_F(EventBook, ApplyModifyDownAtSamePriceSendsReduced) {
     ASSERT_EQ(book.apply_add(OrderId{1}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns}),
               ApplyAddResult::Accepted);
@@ -335,7 +335,7 @@ TEST_F(EventBook, RejectedApplyReduces) {
     EXPECT_EQ(book.depth_at(Side::Buy, Price{18742}), Qty{100});
 }
 
-// Decision 0020: the sentinels no_order_id and Side::None can never belong to a resting order, so
+// The sentinels no_order_id and Side::None can never belong to a resting order, so
 // every call that brings an order in refuses them. apply_add brings an id and a side.
 TEST_F(EventBook, RejectedApplyAddWithNoOrderIdOrSideNone) {
     ASSERT_EQ(book.apply_add(no_order_id, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns}),
@@ -502,10 +502,10 @@ public:
         count_end(e.last);
     }
     void on_rejected(const OrderRejected& e) noexcept override { count_end(e.last); }
-    // A trade changes no depth: the maker's OrderReduced/OrderRemoved that follows it does
-    // (decision 0013). It still counts for `last`, like every event.
+    // A trade changes no depth: the maker's OrderReduced/OrderRemoved that follows it does.
+    // It still counts for `last`, like every event.
     void on_trade(const Trade& e) noexcept override { count_end(e.last); }
-    // Lifecycle events (decisions 0011, 0015) change no depth either; they count for `last` only.
+    // Lifecycle events change no depth either; they count for `last` only.
     void on_accepted(const OrderAccepted& e) noexcept override { count_end(e.last); }
     void on_ended(const OrderEnded& e) noexcept override { count_end(e.last); }
 
@@ -583,7 +583,7 @@ TEST(EventStream, MirrorRebuiltFromEventsMatchesTheBookAfterEveryCall) {
     check();  // rejected
 }
 
-// The same check through submit (step 3.2): trades, accepted and ended events change no depth, so
+// The same check through submit: trades, accepted and ended events change no depth, so
 // the mirror must still match after every outcome. Book after each call, worked by hand:
 //  3. asks 18745: 75 (id 10), 18746: 50 (id 11); bids 18742: 100 (id 1)
 //  4. buy 40 @18743 does not reach 18745: rests        -> bids 18743: 40, 18742: 100
@@ -652,8 +652,8 @@ TEST(EventStream, MirrorStaysExactThroughSubmits) {
     check();
 }
 
-// ---------- The trade event (step 3.1, decision 0013) ----------
-// Nothing sends trades until submit exists (3.2); these check the event itself.
+// ---------- The trade event ----------
+// These check the event itself; trades sent by the book are tested in submit and sweep tests.
 
 // Two trades are equal only when every field is equal; one differing field makes them unequal.
 TEST(TradeEvent, ComparesEveryField) {
@@ -681,7 +681,7 @@ TEST(TradeEvent, ComparesEveryField) {
     EXPECT_NE(other_aggressor, trade);
 }
 
-// The listener rules from decision 0010 still hold with five event types and the new reason
+// The listener rules still hold with five event types and the new reason
 // field: events can be copied as raw bytes into a queue, and one BookEvent fits a 64-byte cache
 // line.
 static_assert(std::is_trivially_copyable_v<Trade>, "Trade must be copyable as raw bytes");
@@ -689,7 +689,7 @@ static_assert(std::is_trivially_copyable_v<OrderReduced>,
               "OrderReduced must stay copyable as raw bytes");
 static_assert(std::is_trivially_copyable_v<BookEvent>, "BookEvent must be copyable as raw bytes");
 static_assert(sizeof(BookEvent) <= 64, "one BookEvent must fit in a 64-byte cache line");
-// Decision 0020: BookEvent is as large as its largest event plus its type tag, so Trade (with
+// BookEvent is as large as its largest event plus its type tag, so Trade (with
 // trade_id and taker_id) must stay at 56 bytes or less for BookEvent to keep fitting.
 static_assert(sizeof(Trade) <= 56, "Trade must leave room for BookEvent's type tag");
 
@@ -703,7 +703,7 @@ TEST(TradeEvent, DefaultListenerIgnoresTrades) {
     SUCCEED();
 }
 
-// ---------- Lifecycle events (step 3.2, decisions 0011 and 0015) ----------
+// ---------- Lifecycle events ----------
 
 // Same rules for the two lifecycle events: copyable as raw bytes. (The size check on BookEvent
 // above now covers all seven event types.)
@@ -723,7 +723,7 @@ TEST(LifecycleEvents, DefaultListenerIgnoresThem) {
     SUCCEED();
 }
 
-// ---------- The trader's cancel (step 3.2b, decision 0018) ----------
+// ---------- The trader's cancel ----------
 // cancel_order and apply_cancel behave the same today; these pin that they remove the same way and
 // that a refusal names the call the trader made.
 

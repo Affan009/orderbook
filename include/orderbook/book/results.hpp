@@ -4,7 +4,7 @@
 
 namespace orderbook::book {
 
-// Results of the trader calls (decision 0018): requests that may trade.
+// Results of the trader calls: requests that may trade.
 // Tells the result of an order submission to the book.
 enum class SubmitResult : std::uint8_t {
     Rested, PartiallyFilled, Filled, InvalidOrderId,
@@ -24,6 +24,12 @@ enum class ApplyModifyResult : std::uint8_t { Modified, UnknownOrderId, ZeroQuan
 enum class ApplyReduceResult : std::uint8_t { Reduced, Removed, UnknownOrderId, ZeroQuantity };
 enum class ApplyReplaceResult : std::uint8_t {
     Replaced, InvalidOrderId, UnknownOrderId, DuplicateOrderId, ZeroQuantity
+};
+
+// Tells the result of a feed's execution report.
+enum class ApplyExecuteResult : std::uint8_t {
+    PartiallyFilled, Filled, Overfilled,
+    UnknownOrderId, ZeroQuantity
 };
 
 } // namespace orderbook::book
