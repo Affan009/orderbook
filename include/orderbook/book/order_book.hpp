@@ -116,6 +116,7 @@ private:
 
     OrderBookListener* listener_;  // never null: the shared NullListener when none is given
     std::int64_t next_seq_{1};     // sequence number of the next event; the first event is 1
+    std::int64_t next_trade_{1};   // trade id of the next trade; the first trade has id 1
     bool in_callback_{false};      // true while a listener function runs and catches calls back in
                                    // (not a thread-safety mechanism)
 

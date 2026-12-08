@@ -335,6 +335,46 @@ TEST_F(EventBook, RejectedApplyReduces) {
     EXPECT_EQ(book.depth_at(Side::Buy, Price{18742}), Qty{100});
 }
 
+// Decision 0020: the sentinels no_order_id and Side::None can never belong to a resting order, so
+// every call that brings an order in refuses them. apply_add brings an id and a side.
+TEST_F(EventBook, RejectedApplyAddWithNoOrderIdOrSideNone) {
+    ASSERT_EQ(book.apply_add(no_order_id, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns}),
+              ApplyAddResult::InvalidOrderId);
+    ASSERT_EQ(book.apply_add(OrderId{5}, Side::None, Price{18742}, Qty{100}, Timestamp{2ns}),
+              ApplyAddResult::InvalidSide);
+
+    const std::vector<BookEvent> expected{
+        OrderRejected{.seq = SeqNum{1}, .operation = Operation::ApplyAdd, .id = no_order_id,
+                      .reason = ApplyAddResult::InvalidOrderId, .last = true},
+        OrderRejected{.seq = SeqNum{2}, .operation = Operation::ApplyAdd, .id = OrderId{5},
+                      .reason = ApplyAddResult::InvalidSide, .last = true},
+    };
+    EXPECT_EQ(recorder.events, expected);
+    EXPECT_FALSE(book.best_bid().has_value());
+    EXPECT_FALSE(book.find_order(OrderId{5}).has_value());
+}
+
+// apply_replace brings a new id (its side comes from the old order, so only the id is checked).
+// The old order stays exactly as it was.
+TEST_F(EventBook, RejectedApplyReplaceToNoOrderIdKeepsOldOrder) {
+    ASSERT_EQ(book.apply_add(OrderId{1}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns}),
+              ApplyAddResult::Accepted);
+    ASSERT_EQ(book.apply_replace(OrderId{1}, no_order_id, Price{18743}, Qty{10}, Timestamp{2ns}),
+              ApplyReplaceResult::InvalidOrderId);
+
+    const std::vector<BookEvent> expected{
+        OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
+                   .qty = Qty{100},
+                   .last = true},
+        OrderRejected{.seq = SeqNum{2}, .operation = Operation::ApplyReplace, .id = OrderId{1},
+                      .reason = ApplyReplaceResult::InvalidOrderId, .last = true},
+    };
+    EXPECT_EQ(recorder.events, expected);
+    EXPECT_EQ(book.find_order(OrderId{1}).value().price, Price{18742});
+    EXPECT_EQ(book.depth_at(Side::Buy, Price{18742}), Qty{100});
+    EXPECT_FALSE(book.check_invariants().has_value());
+}
+
 // For replace, the rejection names the old id (the call's first id), whichever id caused it.
 TEST_F(EventBook, RejectedApplyReplaces) {
     ASSERT_EQ(book.apply_add(OrderId{1}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns}),
@@ -617,12 +657,16 @@ TEST(EventStream, MirrorStaysExactThroughSubmits) {
 
 // Two trades are equal only when every field is equal; one differing field makes them unequal.
 TEST(TradeEvent, ComparesEveryField) {
-    const Trade trade{.seq = SeqNum{2}, .maker_id = OrderId{10}, .taker_id = OrderId{11},
-                      .aggressor = Side::Buy, .price = Price{18745}, .qty = Qty{20},
-                      .last = false};
+    const Trade trade{.seq = SeqNum{2}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
+                      .taker_id = OrderId{11}, .price = Price{18745}, .qty = Qty{20},
+                      .aggressor = Side::Buy, .last = false};
 
     Trade same = trade;
     EXPECT_EQ(same, trade);
+
+    Trade other_trade_id = trade;
+    other_trade_id.trade_id = TradeId{2};
+    EXPECT_NE(other_trade_id, trade);
 
     Trade other_maker = trade;
     other_maker.maker_id = OrderId{12};
@@ -645,14 +689,17 @@ static_assert(std::is_trivially_copyable_v<OrderReduced>,
               "OrderReduced must stay copyable as raw bytes");
 static_assert(std::is_trivially_copyable_v<BookEvent>, "BookEvent must be copyable as raw bytes");
 static_assert(sizeof(BookEvent) <= 64, "one BookEvent must fit in a 64-byte cache line");
+// Decision 0020: BookEvent is as large as its largest event plus its type tag, so Trade (with
+// trade_id and taker_id) must stay at 56 bytes or less for BookEvent to keep fitting.
+static_assert(sizeof(Trade) <= 56, "Trade must leave room for BookEvent's type tag");
 
 // The default listener accepts a trade and does nothing (a book with no listener must not care).
 TEST(TradeEvent, DefaultListenerIgnoresTrades) {
     NullListener listener;
     OrderBookListener& base = listener;
-    base.on_trade(Trade{.seq = SeqNum{1}, .maker_id = OrderId{10}, .taker_id = OrderId{11},
-                        .aggressor = Side::Sell, .price = Price{18742}, .qty = Qty{5},
-                        .last = true});
+    base.on_trade(Trade{.seq = SeqNum{1}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
+                        .taker_id = OrderId{11}, .price = Price{18742}, .qty = Qty{5},
+                        .aggressor = Side::Sell, .last = true});
     SUCCEED();
 }
 

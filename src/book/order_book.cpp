@@ -108,7 +108,15 @@ ApplyAddResult OrderBook::apply_add(
 ) {
     assert(!in_callback_ && "Listener must not call back into the order book");
 
-    if (qty == core::Qty{0}) return reject(Operation::ApplyAdd, id, ApplyAddResult::ZeroQuantity);
+    if (id == core::no_order_id) {
+        return reject(Operation::ApplyAdd, id, ApplyAddResult::InvalidOrderId);
+    }
+    if (side == core::Side::None) {
+        return reject(Operation::ApplyAdd, id, ApplyAddResult::InvalidSide);
+    }
+    if (qty == core::Qty{0}) {
+        return reject(Operation::ApplyAdd, id, ApplyAddResult::ZeroQuantity);
+    }
     if (orders_by_id_.contains(id)) {
         return reject(Operation::ApplyAdd, id, ApplyAddResult::DuplicateOrderId);
     }
@@ -236,6 +244,9 @@ ApplyReplaceResult OrderBook::apply_replace(
 ) {
     assert(!in_callback_ && "Listener must not call back into the order book");
 
+    if (new_id == core::no_order_id) {
+        return reject(Operation::ApplyReplace, old_id, ApplyReplaceResult::InvalidOrderId);
+    }
     const auto map_it = orders_by_id_.find(old_id);
     if (map_it == orders_by_id_.end()) {
         return reject(Operation::ApplyReplace, old_id, ApplyReplaceResult::UnknownOrderId);
@@ -265,6 +276,12 @@ ApplyReplaceResult OrderBook::apply_replace(
 SubmitResult OrderBook::submit_order(const OrderRequest& request) {
     assert(!in_callback_ && "Listener must not call back into the order book");
 
+    if (request.id == core::no_order_id) {
+        return reject(Operation::Submit, request.id, SubmitResult::InvalidOrderId);
+    }
+    if (request.side == core::Side::None) {
+        return reject(Operation::Submit, request.id, SubmitResult::InvalidSide);
+    }
     if (request.qty == core::Qty{0}) {
         return reject(Operation::Submit, request.id, SubmitResult::ZeroQuantity);
     }
@@ -309,9 +326,10 @@ core::Qty OrderBook::match_orders(const OrderRequest& request) {
 
         const core::Qty fill = std::min(remaining_qty, maker->qty);
 
-        send(Trade{.seq = core::SeqNum{next_seq_++}, .maker_id = maker->id,
-                   .taker_id = request.id, .aggressor = request.side,
-                   .price = maker->price, .qty = fill, .last = false});
+        send(Trade{.seq = core::SeqNum{next_seq_++}, .trade_id = core::TradeId{next_trade_++},
+                   .maker_id = maker->id, .taker_id = request.id,
+                   .price = maker->price, .qty = fill,
+                   .aggressor = request.side, .last = false});
 
         if (fill == maker->qty) {
             // The maker is used up.

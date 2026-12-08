@@ -50,10 +50,15 @@ inline void PrintTo(const OrderRejected& e, std::ostream* os) {
     std::visit([os](auto value) { *os << static_cast<int>(value); }, e.reason);
     *os << ") last=" << e.last << "}";
 }
+// An unknown taker prints as "none" (no_order_id, decision 0020); the aggressor prints as 0 Buy,
+// 1 Sell, 2 None.
 inline void PrintTo(const Trade& e, std::ostream* os) {
-    *os << "Trade{seq=" << e.seq.value() << " maker=" << e.maker_id.value()
-        << " taker=" << e.taker_id.value() << " aggressor=" << static_cast<int>(e.aggressor)
-        << " price=" << e.price.value() << " qty=" << e.qty.value() << " last=" << e.last << "}";
+    *os << "Trade{seq=" << e.seq.value() << " trade=" << e.trade_id.value()
+        << " maker=" << e.maker_id.value() << " taker=";
+    if (e.taker_id == orderbook::core::no_order_id) *os << "none";
+    else *os << e.taker_id.value();
+    *os << " price=" << e.price.value() << " qty=" << e.qty.value()
+        << " aggressor=" << static_cast<int>(e.aggressor) << " last=" << e.last << "}";
 }
 inline void PrintTo(const OrderAccepted& e, std::ostream* os) {
     *os << "Accepted{seq=" << e.seq.value() << " id=" << e.id.value()
@@ -74,6 +79,8 @@ inline void PrintTo(SubmitResult r, std::ostream* os) {
         case SubmitResult::Filled: *os << "Filled"; return;
         case SubmitResult::DuplicateOrderId: *os << "DuplicateOrderId"; return;
         case SubmitResult::ZeroQuantity: *os << "ZeroQuantity"; return;
+        case SubmitResult::InvalidOrderId: *os << "InvalidOrderId"; return;
+        case SubmitResult::InvalidSide: *os << "InvalidSide"; return;
     }
     *os << "SubmitResult(" << static_cast<int>(r) << ")";
 }

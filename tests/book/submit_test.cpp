@@ -140,8 +140,9 @@ TEST_F(SubmitBook, BuyAtTheAskForTheSameQuantityFillsBoth) {
         OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy,
                       .price = Price{18745}, .qty = Qty{75}, .arrival_time = Timestamp{2ns},
                       .last = false},
-        Trade{.seq = SeqNum{3}, .maker_id = OrderId{10}, .taker_id = OrderId{1},
-              .aggressor = Side::Buy, .price = Price{18745}, .qty = Qty{75}, .last = false},
+        Trade{.seq = SeqNum{3}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
+              .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{75},
+              .aggressor = Side::Buy, .last = false},
         OrderRemoved{.seq = SeqNum{4}, .id = OrderId{10}, .side = Side::Sell,
                      .price = Price{18745}, .qty = Qty{75}, .reason = RemoveReason::Filled,
                      .last = false},
@@ -167,8 +168,9 @@ TEST_F(SubmitBook, SellAtTheBidForTheSameQuantityFillsBoth) {
         OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Sell,
                       .price = Price{18742}, .qty = Qty{100}, .arrival_time = Timestamp{2ns},
                       .last = false},
-        Trade{.seq = SeqNum{3}, .maker_id = OrderId{10}, .taker_id = OrderId{1},
-              .aggressor = Side::Sell, .price = Price{18742}, .qty = Qty{100}, .last = false},
+        Trade{.seq = SeqNum{3}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
+              .taker_id = OrderId{1}, .price = Price{18742}, .qty = Qty{100},
+              .aggressor = Side::Sell, .last = false},
         OrderRemoved{.seq = SeqNum{4}, .id = OrderId{10}, .side = Side::Buy,
                      .price = Price{18742}, .qty = Qty{100}, .reason = RemoveReason::Filled,
                      .last = false},
@@ -199,8 +201,9 @@ TEST_F(SubmitBook, BuyAboveTheAskTradesAtTheAskPrice) {
         OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy,
                       .price = Price{18748}, .qty = Qty{75}, .arrival_time = Timestamp{2ns},
                       .last = false},
-        Trade{.seq = SeqNum{3}, .maker_id = OrderId{10}, .taker_id = OrderId{1},
-              .aggressor = Side::Buy, .price = Price{18745}, .qty = Qty{75}, .last = false},
+        Trade{.seq = SeqNum{3}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
+              .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{75},
+              .aggressor = Side::Buy, .last = false},
         OrderRemoved{.seq = SeqNum{4}, .id = OrderId{10}, .side = Side::Sell,
                      .price = Price{18745}, .qty = Qty{75}, .reason = RemoveReason::Filled,
                      .last = false},
@@ -225,8 +228,9 @@ TEST_F(SubmitBook, SellBelowTheBidTradesAtTheBidPrice) {
         OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Sell,
                       .price = Price{18739}, .qty = Qty{100}, .arrival_time = Timestamp{2ns},
                       .last = false},
-        Trade{.seq = SeqNum{3}, .maker_id = OrderId{10}, .taker_id = OrderId{1},
-              .aggressor = Side::Sell, .price = Price{18742}, .qty = Qty{100}, .last = false},
+        Trade{.seq = SeqNum{3}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
+              .taker_id = OrderId{1}, .price = Price{18742}, .qty = Qty{100},
+              .aggressor = Side::Sell, .last = false},
         OrderRemoved{.seq = SeqNum{4}, .id = OrderId{10}, .side = Side::Buy,
                      .price = Price{18742}, .qty = Qty{100}, .reason = RemoveReason::Filled,
                      .last = false},
@@ -254,8 +258,9 @@ TEST_F(SubmitBook, SmallerBuyReducesTheFrontAskAndItKeepsItsPlace) {
         OrderAccepted{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Buy,
                       .price = Price{18745}, .qty = Qty{30}, .arrival_time = Timestamp{3ns},
                       .last = false},
-        Trade{.seq = SeqNum{4}, .maker_id = OrderId{10}, .taker_id = OrderId{1},
-              .aggressor = Side::Buy, .price = Price{18745}, .qty = Qty{30}, .last = false},
+        Trade{.seq = SeqNum{4}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
+              .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{30},
+              .aggressor = Side::Buy, .last = false},
         OrderReduced{.seq = SeqNum{5}, .id = OrderId{10}, .side = Side::Sell,
                      .price = Price{18745}, .qty = Qty{45}, .by = Qty{30},
                      .reason = ReduceReason::Filled, .last = false},
@@ -283,8 +288,9 @@ TEST_F(SubmitBook, SmallerSellReducesTheFrontBidAndItKeepsItsPlace) {
         OrderAccepted{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Sell,
                       .price = Price{18742}, .qty = Qty{30}, .arrival_time = Timestamp{3ns},
                       .last = false},
-        Trade{.seq = SeqNum{4}, .maker_id = OrderId{10}, .taker_id = OrderId{1},
-              .aggressor = Side::Sell, .price = Price{18742}, .qty = Qty{30}, .last = false},
+        Trade{.seq = SeqNum{4}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
+              .taker_id = OrderId{1}, .price = Price{18742}, .qty = Qty{30},
+              .aggressor = Side::Sell, .last = false},
         OrderReduced{.seq = SeqNum{5}, .id = OrderId{10}, .side = Side::Buy,
                      .price = Price{18742}, .qty = Qty{70}, .by = Qty{30},
                      .reason = ReduceReason::Filled, .last = false},
@@ -312,8 +318,9 @@ TEST_F(SubmitBook, LargerBuyTakesTheAskAndRestsTheRemainder) {
         OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy,
                       .price = Price{18746}, .qty = Qty{120}, .arrival_time = Timestamp{2ns},
                       .last = false},
-        Trade{.seq = SeqNum{3}, .maker_id = OrderId{10}, .taker_id = OrderId{1},
-              .aggressor = Side::Buy, .price = Price{18745}, .qty = Qty{75}, .last = false},
+        Trade{.seq = SeqNum{3}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
+              .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{75},
+              .aggressor = Side::Buy, .last = false},
         OrderRemoved{.seq = SeqNum{4}, .id = OrderId{10}, .side = Side::Sell,
                      .price = Price{18745}, .qty = Qty{75}, .reason = RemoveReason::Filled,
                      .last = false},
@@ -340,8 +347,9 @@ TEST_F(SubmitBook, LargerSellTakesTheBidAndRestsTheRemainder) {
         OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Sell,
                       .price = Price{18741}, .qty = Qty{130}, .arrival_time = Timestamp{2ns},
                       .last = false},
-        Trade{.seq = SeqNum{3}, .maker_id = OrderId{10}, .taker_id = OrderId{1},
-              .aggressor = Side::Sell, .price = Price{18742}, .qty = Qty{100}, .last = false},
+        Trade{.seq = SeqNum{3}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
+              .taker_id = OrderId{1}, .price = Price{18742}, .qty = Qty{100},
+              .aggressor = Side::Sell, .last = false},
         OrderRemoved{.seq = SeqNum{4}, .id = OrderId{10}, .side = Side::Buy,
                      .price = Price{18742}, .qty = Qty{100}, .reason = RemoveReason::Filled,
                      .last = false},
@@ -372,8 +380,9 @@ TEST_F(SubmitBook, BuyTradesWithTheLowestAskFirst) {
         OrderAccepted{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Buy,
                       .price = Price{18746}, .qty = Qty{50}, .arrival_time = Timestamp{3ns},
                       .last = false},
-        Trade{.seq = SeqNum{4}, .maker_id = OrderId{11}, .taker_id = OrderId{1},
-              .aggressor = Side::Buy, .price = Price{18745}, .qty = Qty{50}, .last = false},
+        Trade{.seq = SeqNum{4}, .trade_id = TradeId{1}, .maker_id = OrderId{11},
+              .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{50},
+              .aggressor = Side::Buy, .last = false},
         OrderRemoved{.seq = SeqNum{5}, .id = OrderId{11}, .side = Side::Sell,
                      .price = Price{18745}, .qty = Qty{50}, .reason = RemoveReason::Filled,
                      .last = false},
@@ -439,6 +448,63 @@ TEST_F(SubmitBook, DuplicateIdIsRejectedBeforeAnyTrade) {
     ));
     EXPECT_EQ(book.depth_at(Side::Sell, Price{18745}), Qty{75});
     EXPECT_EQ(book.find_order(OrderId{1})->price, Price{18740});
+    expect_sound_book();
+}
+
+// Decision 0020: id 0 (no_order_id) and Side::None are sentinels that mean "no order" and "no side"
+// inside a Trade. If a real order could carry them, a trade's "unknown taker" would be confused
+// with that order. So submit refuses both, like any other bad request: only OrderRejected, no
+// change.
+TEST_F(SubmitBook, NoOrderIdIsRejectedAndChangesNothing) {
+    rest(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{1ns});
+
+    EXPECT_EQ(book.submit_order({.id = no_order_id, .side = Side::Buy, .price = Price{18745},
+                                 .qty = Qty{75}, .arrival_time = Timestamp{2ns}}),
+              SubmitResult::InvalidOrderId);
+
+    EXPECT_THAT(recorder.events, ElementsAre(
+        OrderRejected{.seq = SeqNum{2}, .operation = Operation::Submit, .id = no_order_id,
+                      .reason = SubmitResult::InvalidOrderId, .last = true}
+    ));
+    EXPECT_EQ(book.depth_at(Side::Sell, Price{18745}), Qty{75});
+    expect_sound_book();
+}
+
+TEST_F(SubmitBook, SideNoneIsRejectedAndChangesNothing) {
+    rest(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{1ns});
+
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::None, .price = Price{18745},
+                                 .qty = Qty{75}, .arrival_time = Timestamp{2ns}}),
+              SubmitResult::InvalidSide);
+
+    EXPECT_THAT(recorder.events, ElementsAre(
+        OrderRejected{.seq = SeqNum{2}, .operation = Operation::Submit, .id = OrderId{1},
+                      .reason = SubmitResult::InvalidSide, .last = true}
+    ));
+    EXPECT_EQ(book.depth_at(Side::Sell, Price{18745}), Qty{75});
+    EXPECT_FALSE(book.find_order(OrderId{1}).has_value());
+    expect_sound_book();
+}
+
+// ---------- Trade ids (decision 0020) ----------
+// The book numbers its trades 1, 2, 3, ... for its whole life, not per call: a trade id names one
+// trade forever, so a later correction can point at it. Two asks; two separate buys each take one.
+
+TEST_F(SubmitBook, TradeIdsCountOnAcrossCalls) {
+    rest(OrderId{10}, Side::Sell, Price{18745}, Qty{50}, Timestamp{1ns});
+    rest(OrderId{11}, Side::Sell, Price{18746}, Qty{50}, Timestamp{2ns});
+
+    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
+                                 .qty = Qty{50}, .arrival_time = Timestamp{3ns}}),
+              SubmitResult::Filled);
+    ASSERT_EQ(book.submit_order({.id = OrderId{2}, .side = Side::Buy, .price = Price{18746},
+                                 .qty = Qty{50}, .arrival_time = Timestamp{4ns}}),
+              SubmitResult::Filled);
+
+    // Events: seq 3-6 for the first buy (Accepted, Trade, Removed, Ended), 7-10 for the second.
+    ASSERT_EQ(recorder.events.size(), 8u);
+    EXPECT_EQ(std::get<Trade>(recorder.events[1]).trade_id, TradeId{1});
+    EXPECT_EQ(std::get<Trade>(recorder.events[5]).trade_id, TradeId{2});
     expect_sound_book();
 }
 

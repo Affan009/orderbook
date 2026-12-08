@@ -76,14 +76,15 @@ struct OrderRejected {
     bool operator==(const OrderRejected&) const = default;
 };
 
-// Two orders traded: the resting maker and the incoming taker, at the maker's price.
+// Two orders traded: the resting maker and the incoming taker.
 struct Trade {
     core::SeqNum seq;
+    core::TradeId trade_id;
     core::OrderId maker_id;
-    core::OrderId taker_id;
-    core::Side aggressor;  // taker's side
-    core::Price price;     // maker's price
+    core::OrderId taker_id; // can be "no_order_id"
+    core::Price price;      // price the trade happened at
     core::Qty qty;
+    core::Side aggressor;   // taker's side (can be None)
     bool last;
 
     bool operator==(const Trade&) const = default;
