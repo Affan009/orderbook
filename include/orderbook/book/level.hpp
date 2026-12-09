@@ -23,25 +23,25 @@ public:
              (order.side == queue_.front().side && order.price == queue_.front().price)) &&
             "Orders in a price level must have the same side and price"
         );
-        depth_ += order.qty;
+        depth_ += order.open_qty;
         return queue_.insert(queue_.end(), order);
     }
 
     void remove(iterator order_it) {
-        depth_ -= order_it->qty;
+        depth_ -= order_it->open_qty;
         queue_.erase(order_it);
     }
 
     void reduce(iterator order_it, core::Qty by) {
-        assert((order_it->qty > by) && "Reduction must leave a positive quantity");
-        order_it->qty -= by;
+        assert((order_it->open_qty > by) && "Reduction must leave a positive quantity");
+        order_it->open_qty -= by;
         depth_ -= by;
     }
 
     core::Qty qty_ahead(iterator order_it) const {
         core::Qty ahead{0};
         for (auto it = queue_.begin(); it != order_it; ++it) {
-            ahead += it->qty;
+            ahead += it->open_qty;
         }
         return ahead;
     }

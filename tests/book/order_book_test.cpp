@@ -282,7 +282,7 @@ TEST_F(BookWithQueue, FindOrderReturnsRestingOrder) {
     EXPECT_EQ(order->id, OrderId{2});
     EXPECT_EQ(order->side, Side::Buy);
     EXPECT_EQ(order->price, Price{18742});
-    EXPECT_EQ(order->qty, Qty{200});
+    EXPECT_EQ(order->open_qty, Qty{200});
     EXPECT_EQ(order->arrival_time, Timestamp{2ns});
 }
 
@@ -362,7 +362,7 @@ TEST_F(BookWithQueue, ApplyModifyUnknownIdIsRejected) {
 TEST_F(BookWithQueue, ApplyModifyToZeroQtyIsRejectedAndLeavesOrderUnchanged) {
     EXPECT_EQ(book.apply_modify(OrderId{1}, Price{18742}, Qty{0}, Timestamp{9ns}),
               ApplyModifyResult::ZeroQuantity);
-    EXPECT_EQ(book.find_order(OrderId{1}).value().qty, Qty{100});
+    EXPECT_EQ(book.find_order(OrderId{1}).value().open_qty, Qty{100});
     EXPECT_EQ(book.queue_ahead(OrderId{2}), Qty{100});
     EXPECT_EQ(book.depth_at(Side::Buy, Price{18742}), Qty{350});
 }
@@ -371,7 +371,7 @@ TEST_F(BookWithQueue, ApplyModifyToZeroQtyIsRejectedAndLeavesOrderUnchanged) {
 
 TEST_F(BookWithQueue, ApplyReduceLowersQtyAndKeepsQueuePlace) {
     EXPECT_EQ(book.apply_reduce(OrderId{1}, Qty{30}), ApplyReduceResult::Reduced);
-    EXPECT_EQ(book.find_order(OrderId{1}).value().qty, Qty{70});
+    EXPECT_EQ(book.find_order(OrderId{1}).value().open_qty, Qty{70});
     EXPECT_EQ(book.queue_ahead(OrderId{2}), Qty{70});
     EXPECT_EQ(book.depth_at(Side::Buy, Price{18742}), Qty{320});
 }
@@ -408,7 +408,7 @@ TEST_F(BookWithQueue, ApplyReplaceRetiresOldIdAndAddsNewIdAtBack) {
     EXPECT_EQ(book.apply_replace(OrderId{1}, OrderId{7}, Price{18742}, Qty{100}, Timestamp{9ns}),
               ApplyReplaceResult::Replaced);
     EXPECT_FALSE(book.find_order(OrderId{1}).has_value());
-    EXPECT_EQ(book.find_order(OrderId{7}).value().qty, Qty{100});
+    EXPECT_EQ(book.find_order(OrderId{7}).value().open_qty, Qty{100});
     // The side comes from the old order.
     EXPECT_EQ(book.find_order(OrderId{7}).value().side, Side::Buy);
     EXPECT_EQ(book.queue_ahead(OrderId{7}), Qty{250});
@@ -419,7 +419,7 @@ TEST_F(BookWithQueue, ApplyReplaceToExistingIdIsRejectedAndKeepsOldOrder) {
     // Checks must run before anything changes, or the old order would already be gone.
     EXPECT_EQ(book.apply_replace(OrderId{1}, OrderId{2}, Price{18742}, Qty{100}, Timestamp{9ns}),
               ApplyReplaceResult::DuplicateOrderId);
-    EXPECT_EQ(book.find_order(OrderId{1}).value().qty, Qty{100});
+    EXPECT_EQ(book.find_order(OrderId{1}).value().open_qty, Qty{100});
     EXPECT_EQ(book.queue_ahead(OrderId{2}), Qty{100});
     EXPECT_EQ(book.depth_at(Side::Buy, Price{18742}), Qty{350});
 }
@@ -439,6 +439,6 @@ TEST_F(BookWithQueue, ApplyReplaceUnknownIdIsRejected) {
 TEST_F(BookWithQueue, ApplyReplaceToZeroQtyIsRejectedAndKeepsOldOrder) {
     EXPECT_EQ(book.apply_replace(OrderId{1}, OrderId{7}, Price{18742}, Qty{0}, Timestamp{9ns}),
               ApplyReplaceResult::ZeroQuantity);
-    EXPECT_EQ(book.find_order(OrderId{1}).value().qty, Qty{100});
+    EXPECT_EQ(book.find_order(OrderId{1}).value().open_qty, Qty{100});
     EXPECT_FALSE(book.find_order(OrderId{7}).has_value());
 }

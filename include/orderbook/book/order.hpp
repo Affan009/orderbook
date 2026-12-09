@@ -10,8 +10,8 @@ struct Order {
     core::OrderId id;
     core::Side side;
     core::Price price;
-    core::Qty qty;          // what is still open
-    core::Qty executed;     // what has traded so far; the total is qty + executed
+    core::Qty open_qty;         // what still waits in the book
+    core::Qty executed_qty;     // what has traded so far; the total is open_qty + executed_qty
     core::Timestamp arrival_time;
 };
 

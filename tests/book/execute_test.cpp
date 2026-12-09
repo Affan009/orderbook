@@ -53,7 +53,8 @@ TEST_F(ExecuteBook, PartialExecutionReducesTheOrderAndKeepsItsPlace) {
               .taker_id = no_order_id, .price = Price{18750}, .qty = Qty{30},
               .aggressor = Side::Buy, .last = false},
         OrderReduced{.seq = SeqNum{4}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18750},
-                     .qty = Qty{70}, .by = Qty{30}, .reason = ReduceReason::Filled, .last = true}
+                     .open_qty = Qty{70}, .by = Qty{30},
+                     .reason = ReduceReason::Filled, .last = true}
     ));
     EXPECT_EQ(book.queue_ahead(OrderId{7}), Qty{0});
     EXPECT_EQ(book.queue_ahead(OrderId{8}), Qty{70});
@@ -74,7 +75,7 @@ TEST_F(ExecuteBook, ExecutionOfTheWholeOrderRemovesIt) {
               .taker_id = no_order_id, .price = Price{18740}, .qty = Qty{100},
               .aggressor = Side::Sell, .last = false},
         OrderRemoved{.seq = SeqNum{3}, .id = OrderId{7}, .side = Side::Buy, .price = Price{18740},
-                     .qty = Qty{100}, .reason = RemoveReason::Filled, .last = true}
+                     .open_qty = Qty{100}, .reason = RemoveReason::Filled, .last = true}
     ));
     EXPECT_EQ(book.best_bid(), std::nullopt);
     EXPECT_FALSE(book.find_order(OrderId{7}).has_value());
@@ -95,12 +96,13 @@ TEST_F(ExecuteBook, ExecutionsAddUp) {
               .taker_id = no_order_id, .price = Price{18750}, .qty = Qty{30},
               .aggressor = Side::Buy, .last = false},
         OrderReduced{.seq = SeqNum{3}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18750},
-                     .qty = Qty{70}, .by = Qty{30}, .reason = ReduceReason::Filled, .last = true},
+                     .open_qty = Qty{70}, .by = Qty{30},
+                     .reason = ReduceReason::Filled, .last = true},
         Trade{.seq = SeqNum{4}, .trade_id = TradeId{502}, .maker_id = OrderId{7},
               .taker_id = no_order_id, .price = Price{18750}, .qty = Qty{70},
               .aggressor = Side::Buy, .last = false},
         OrderRemoved{.seq = SeqNum{5}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18750},
-                     .qty = Qty{70}, .reason = RemoveReason::Filled, .last = true}
+                     .open_qty = Qty{70}, .reason = RemoveReason::Filled, .last = true}
     ));
     EXPECT_EQ(book.best_ask(), std::nullopt);
     expect_sound_book();
@@ -121,7 +123,8 @@ TEST_F(ExecuteBook, ExecutionWithAPriceTradesAtThatPrice) {
               .taker_id = no_order_id, .price = Price{18748}, .qty = Qty{30},
               .aggressor = Side::Buy, .last = false},
         OrderReduced{.seq = SeqNum{3}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18750},
-                     .qty = Qty{70}, .by = Qty{30}, .reason = ReduceReason::Filled, .last = true}
+                     .open_qty = Qty{70}, .by = Qty{30},
+                     .reason = ReduceReason::Filled, .last = true}
     ));
     EXPECT_EQ(book.depth_at(Side::Sell, Price{18750}), Qty{70});
     expect_sound_book();
@@ -137,7 +140,8 @@ TEST_F(ExecuteBook, NonPrintableExecutionChangesTheBookButSendsNoTrade) {
 
     EXPECT_THAT(recorder.events, ElementsAre(
         OrderReduced{.seq = SeqNum{2}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18750},
-                     .qty = Qty{70}, .by = Qty{30}, .reason = ReduceReason::Filled, .last = true}
+                     .open_qty = Qty{70}, .by = Qty{30},
+                     .reason = ReduceReason::Filled, .last = true}
     ));
     EXPECT_EQ(book.depth_at(Side::Sell, Price{18750}), Qty{70});
     expect_sound_book();
@@ -158,7 +162,7 @@ TEST_F(ExecuteBook, OverstatedExecutionTakesWhatRestsAndSaysSo) {
               .taker_id = no_order_id, .price = Price{18750}, .qty = Qty{100},
               .aggressor = Side::Buy, .last = false},
         OrderRemoved{.seq = SeqNum{3}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18750},
-                     .qty = Qty{100}, .reason = RemoveReason::Filled, .last = true}
+                     .open_qty = Qty{100}, .reason = RemoveReason::Filled, .last = true}
     ));
     EXPECT_EQ(book.best_ask(), std::nullopt);
     expect_sound_book();

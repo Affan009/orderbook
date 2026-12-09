@@ -35,7 +35,7 @@ struct OrderAdded {
     core::OrderId id;
     core::Side side;
     core::Price price;
-    core::Qty qty;
+    core::Qty open_qty;
     bool last;
 
     bool operator==(const OrderAdded&) const = default;
@@ -47,8 +47,8 @@ struct OrderReduced {
     core::OrderId id;
     core::Side side;
     core::Price price;
-    core::Qty qty;    // what quantity remains in the book
-    core::Qty by;     // what was taken off
+    core::Qty open_qty;   // what remains in the book after the cut
+    core::Qty by;         // what was taken off
     ReduceReason reason;
     bool last;
 
@@ -61,7 +61,7 @@ struct OrderRemoved {
     core::OrderId id;
     core::Side side;
     core::Price price;
-    core::Qty qty;
+    core::Qty open_qty;   // what was still open when it left
     RemoveReason reason;
     bool last;
 
@@ -99,7 +99,7 @@ struct OrderAccepted {
     core::OrderId id;
     core::Side side;
     core::Price price;
-    core::Qty qty;
+    core::Qty total_qty;
     core::Timestamp arrival_time;
     bool last;
 
@@ -110,7 +110,7 @@ struct OrderAccepted {
 struct OrderEnded {
     core::SeqNum seq;
     core::OrderId id;
-    core::Qty qty;    // what was left unfilled (0 when filled)
+    core::Qty unfilled_qty;   // 0 when filled
     EndReason reason;
     bool last;
 
@@ -123,7 +123,7 @@ struct OrderModified {
     core::OrderId id;
     core::Side side;
     core::Price price;
-    core::Qty qty;
+    core::Qty open_qty;   // what is open after the modify: the new total minus what traded
     core::Timestamp arrival_time;
     bool last;
 

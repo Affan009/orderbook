@@ -131,7 +131,7 @@ TEST_F(InvariantBook, HealthyAfterQueriesOnMissingPrices) {
 //   and the walk over all orders comes before the final count comparison.
 
 TEST_F(InvariantBook, ReportsOrderWithZeroQty) {
-    OrderBookTestAccess::orders_by_id(book).at(OrderId{1})->qty = Qty{0};
+    OrderBookTestAccess::orders_by_id(book).at(OrderId{1})->open_qty = Qty{0};
     EXPECT_EQ(book.check_invariants(), InvariantViolation::NonPositiveQty);
 }
 
@@ -163,7 +163,7 @@ TEST_F(InvariantBook, ReportsEmptyAskLevel) {
 // Only depth breaks: #3 is alone at 18740; stored depth stays 50, orders now sum to 100.
 // Qty, side, price, index and count are all unchanged.
 TEST_F(InvariantBook, ReportsDepthThatDisagreesWithOrders) {
-    OrderBookTestAccess::orders_by_id(book).at(OrderId{3})->qty = Qty{100};
+    OrderBookTestAccess::orders_by_id(book).at(OrderId{3})->open_qty = Qty{100};
     EXPECT_EQ(book.check_invariants(), InvariantViolation::DepthMismatch);
 }
 

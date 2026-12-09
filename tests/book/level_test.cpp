@@ -111,7 +111,7 @@ TEST(Level, ReduceLowersOrderQtyAndDepthInPlace) {
 
     price_level.reduce(second_order_it, Qty{50});
 
-    EXPECT_EQ(second_order_it->qty, Qty{150});
+    EXPECT_EQ(second_order_it->open_qty, Qty{150});
     EXPECT_EQ(price_level.depth(), Qty{550});
     EXPECT_EQ(std::next(first_order_it), second_order_it);  // still in the same place
 }

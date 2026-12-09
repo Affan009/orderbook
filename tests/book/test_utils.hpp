@@ -30,18 +30,19 @@ namespace orderbook::book {
 inline void PrintTo(const OrderAdded& e, std::ostream* os) {
     *os << "Added{seq=" << e.seq.value() << " id=" << e.id.value()
         << " side=" << static_cast<int>(e.side)
-        << " price=" << e.price.value() << " qty=" << e.qty.value() << " last=" << e.last << "}";
+        << " price=" << e.price.value() << " open=" << e.open_qty.value()
+        << " last=" << e.last << "}";
 }
 inline void PrintTo(const OrderReduced& e, std::ostream* os) {
     *os << "Reduced{seq=" << e.seq.value() << " id=" << e.id.value()
         << " side=" << static_cast<int>(e.side)
-        << " price=" << e.price.value() << " qty=" << e.qty.value() << " by=" << e.by.value()
+        << " price=" << e.price.value() << " open=" << e.open_qty.value() << " by=" << e.by.value()
         << " reason=" << static_cast<int>(e.reason) << " last=" << e.last << "}";
 }
 inline void PrintTo(const OrderRemoved& e, std::ostream* os) {
     *os << "Removed{seq=" << e.seq.value() << " id=" << e.id.value()
         << " side=" << static_cast<int>(e.side)
-        << " price=" << e.price.value() << " qty=" << e.qty.value()
+        << " price=" << e.price.value() << " open=" << e.open_qty.value()
         << " reason=" << static_cast<int>(e.reason) << " last=" << e.last << "}";
 }
 inline void PrintTo(const OrderRejected& e, std::ostream* os) {
@@ -63,18 +64,19 @@ inline void PrintTo(const Trade& e, std::ostream* os) {
 inline void PrintTo(const OrderAccepted& e, std::ostream* os) {
     *os << "Accepted{seq=" << e.seq.value() << " id=" << e.id.value()
         << " side=" << static_cast<int>(e.side)
-        << " price=" << e.price.value() << " qty=" << e.qty.value()
+        << " price=" << e.price.value() << " total=" << e.total_qty.value()
         << " arrival_ns=" << e.arrival_time.time_since_epoch().count() << " last=" << e.last
         << "}";
 }
 inline void PrintTo(const OrderEnded& e, std::ostream* os) {
-    *os << "Ended{seq=" << e.seq.value() << " id=" << e.id.value() << " qty=" << e.qty.value()
+    *os << "Ended{seq=" << e.seq.value() << " id=" << e.id.value()
+        << " unfilled=" << e.unfilled_qty.value()
         << " reason=" << static_cast<int>(e.reason) << " last=" << e.last << "}";
 }
 inline void PrintTo(const OrderModified& e, std::ostream* os) {
     *os << "Modified{seq=" << e.seq.value() << " id=" << e.id.value()
         << " side=" << static_cast<int>(e.side)
-        << " price=" << e.price.value() << " qty=" << e.qty.value()
+        << " price=" << e.price.value() << " open=" << e.open_qty.value()
         << " arrival_ns=" << e.arrival_time.time_since_epoch().count() << " last=" << e.last
         << "}";
 }
@@ -150,8 +152,8 @@ protected:
     // forgets its event, so each test's list holds only what the tested call sent. The sequence
     // number still moves on: one setup order uses seq 1, two use 1 and 2.
     void rest(orderbook::core::OrderId id, orderbook::core::Side side, orderbook::core::Price price,
-              orderbook::core::Qty qty, orderbook::core::Timestamp time) {
-        ASSERT_EQ(book.apply_add(id, side, price, qty, time),
+              orderbook::core::Qty open_qty, orderbook::core::Timestamp time) {
+        ASSERT_EQ(book.apply_add(id, side, price, open_qty, time),
                   orderbook::book::ApplyAddResult::Accepted);
         recorder.events.clear();
     }

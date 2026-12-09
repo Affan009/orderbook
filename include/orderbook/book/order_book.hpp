@@ -26,7 +26,7 @@ struct OrderRequest {
     core::OrderId id;
     core::Side side;
     core::Price price;
-    core::Qty qty;
+    core::Qty total_qty;
     core::Timestamp arrival_time;
 };
 
@@ -34,7 +34,7 @@ struct OrderRequest {
 struct ModifyRequest {
     core::OrderId id;
     core::Price price;
-    core::Qty qty;
+    core::Qty total_qty;
     core::Timestamp arrival_time;
 };
 
@@ -54,14 +54,14 @@ public:
         core::OrderId id,
         core::Side side,
         core::Price price,
-        core::Qty qty,
+        core::Qty open_qty,
         core::Timestamp arrival_time
     );
     [[nodiscard]] ApplyCancelResult apply_cancel(core::OrderId id);
     [[nodiscard]] ApplyModifyResult apply_modify(
         core::OrderId id,
         core::Price new_price,
-        core::Qty new_qty,
+        core::Qty new_open_qty,
         core::Timestamp time
     );
     [[nodiscard]] ApplyReduceResult apply_reduce(core::OrderId id, core::Qty by);
@@ -69,12 +69,12 @@ public:
         core::OrderId old_id,
         core::OrderId new_id,
         core::Price new_price,
-        core::Qty new_qty,
+        core::Qty new_open_qty,
         core::Timestamp time
     );
     [[nodiscard]] ApplyExecuteResult apply_execute(
         core::OrderId id,
-        core::Qty executed_qty,
+        core::Qty fill_qty,
         core::TradeId trade_id,
         std::optional<core::Price> price,
         bool printable
@@ -113,8 +113,9 @@ private:
     // Returns the removed order.
     Order remove_front(core::Side side);
 
-    // Part of the front order trades: cuts it by `by` (less than its quantity), adds `by` to its
-    // executed, and keeps its place. The side must not be empty. Returns the order after the cut.
+    // Part of the front order trades: cuts it by `by` (less than its open quantity), adds `by` to
+    // its executed_qty, and keeps its place. The side must not be empty. Returns the order after
+    // the cut.
     Order partial_fill_front(core::Side side, core::Qty by);
 
     // Trades the request against the other side, best price first and oldest first within a level,

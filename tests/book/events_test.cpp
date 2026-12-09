@@ -57,7 +57,7 @@ TEST_F(EventBook, ApplyAddSendsOrderAdded) {
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                   .qty = Qty{100},
+                   .open_qty = Qty{100},
                    .last = true},
     };
     EXPECT_EQ(recorder.events, expected);
@@ -73,13 +73,13 @@ TEST_F(EventBook, SequenceNumbersCountEveryEventFromOne) {
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                   .qty = Qty{100},
+                   .open_qty = Qty{100},
                    .last = true},
         OrderAdded{.seq = SeqNum{2}, .id = OrderId{10}, .side = Side::Sell, .price = Price{18745},
-                   .qty = Qty{75},
+                   .open_qty = Qty{75},
                    .last = true},
         OrderRemoved{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                     .qty = Qty{100},
+                     .open_qty = Qty{100},
                      .reason = RemoveReason::Cancelled, .last = true},
     };
     EXPECT_EQ(recorder.events, expected);
@@ -93,10 +93,10 @@ TEST_F(EventBook, PartialApplyReduceSendsReduced) {
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                   .qty = Qty{100},
+                   .open_qty = Qty{100},
                    .last = true},
         OrderReduced{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                     .qty = Qty{60},
+                     .open_qty = Qty{60},
                      .by = Qty{40}, .reason = ReduceReason::Reduced, .last = true},
     };
     EXPECT_EQ(recorder.events, expected);
@@ -111,19 +111,20 @@ TEST_F(EventBook, ApplyCancelReportsTheQuantityThatLeftTheBook) {
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                   .qty = Qty{100},
+                   .open_qty = Qty{100},
                    .last = true},
         OrderReduced{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                     .qty = Qty{70},
+                     .open_qty = Qty{70},
                      .by = Qty{30}, .reason = ReduceReason::Reduced, .last = true},
         OrderRemoved{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                     .qty = Qty{70},
+                     .open_qty = Qty{70},
                      .reason = RemoveReason::Cancelled, .last = true},
     };
     EXPECT_EQ(recorder.events, expected);
 }
 
-// Taking more than remains (150 of 100) removes the order; qty reports the 100 that left the book.
+// Taking more than remains (150 of 100) removes the order; open_qty reports the 100 that left
+// the book.
 TEST_F(EventBook, ApplyReduceTakingTheWholeOrderSendsRemoved) {
     ASSERT_EQ(book.apply_add(OrderId{1}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns}),
               ApplyAddResult::Accepted);
@@ -131,9 +132,9 @@ TEST_F(EventBook, ApplyReduceTakingTheWholeOrderSendsRemoved) {
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                   .qty = Qty{100}, .last = true},
+                   .open_qty = Qty{100}, .last = true},
         OrderRemoved{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                     .qty = Qty{100}, .reason = RemoveReason::Reduced, .last = true},
+                     .open_qty = Qty{100}, .reason = RemoveReason::Reduced, .last = true},
     };
     EXPECT_EQ(recorder.events, expected);
 }
@@ -148,10 +149,10 @@ TEST_F(EventBook, ApplyModifyDownAtSamePriceSendsReduced) {
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                   .qty = Qty{100},
+                   .open_qty = Qty{100},
                    .last = true},
         OrderReduced{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                     .qty = Qty{60},
+                     .open_qty = Qty{60},
                      .by = Qty{40}, .reason = ReduceReason::Modified, .last = true},
     };
     EXPECT_EQ(recorder.events, expected);
@@ -177,11 +178,11 @@ TEST_F(EventBook, ApplyModifyUpSendsRemovedThenAdded) {
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                   .qty = Qty{100}, .last = true},
+                   .open_qty = Qty{100}, .last = true},
         OrderRemoved{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                     .qty = Qty{100}, .reason = RemoveReason::Modified, .last = false},
+                     .open_qty = Qty{100}, .reason = RemoveReason::Modified, .last = false},
         OrderAdded{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                   .qty = Qty{150}, .last = true},
+                   .open_qty = Qty{150}, .last = true},
     };
     EXPECT_EQ(recorder.events, expected);
 }
@@ -195,13 +196,13 @@ TEST_F(EventBook, ApplyModifyToNewPriceSendsRemovedThenAdded) {
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{10}, .side = Side::Sell, .price = Price{18745},
-                   .qty = Qty{75},
+                   .open_qty = Qty{75},
                    .last = true},
         OrderRemoved{.seq = SeqNum{2}, .id = OrderId{10}, .side = Side::Sell, .price = Price{18745},
-                     .qty = Qty{75},
+                     .open_qty = Qty{75},
                      .reason = RemoveReason::Modified, .last = false},
         OrderAdded{.seq = SeqNum{3}, .id = OrderId{10}, .side = Side::Sell, .price = Price{18744},
-                   .qty = Qty{75},
+                   .open_qty = Qty{75},
                    .last = true},
     };
     EXPECT_EQ(recorder.events, expected);
@@ -216,13 +217,13 @@ TEST_F(EventBook, ApplyReplaceSendsRemovedOldThenAddedNew) {
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                   .qty = Qty{100},
+                   .open_qty = Qty{100},
                    .last = true},
         OrderRemoved{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                     .qty = Qty{100},
+                     .open_qty = Qty{100},
                      .reason = RemoveReason::Replaced, .last = false},
         OrderAdded{.seq = SeqNum{3}, .id = OrderId{20}, .side = Side::Buy, .price = Price{18743},
-                   .qty = Qty{80},
+                   .open_qty = Qty{80},
                    .last = true},
     };
     EXPECT_EQ(recorder.events, expected);
@@ -237,13 +238,13 @@ TEST_F(EventBook, ApplyReplaceKeepingTheSameIdSendsRemovedThenAdded) {
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                   .qty = Qty{100},
+                   .open_qty = Qty{100},
                    .last = true},
         OrderRemoved{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                     .qty = Qty{100},
+                     .open_qty = Qty{100},
                      .reason = RemoveReason::Replaced, .last = false},
         OrderAdded{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18741},
-                   .qty = Qty{50},
+                   .open_qty = Qty{50},
                    .last = true},
     };
     EXPECT_EQ(recorder.events, expected);
@@ -259,7 +260,7 @@ TEST_F(EventBook, RejectedApplyAddSendsOneRejectedAndChangesNothing) {
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                   .qty = Qty{100},
+                   .open_qty = Qty{100},
                    .last = true},
         OrderRejected{.seq = SeqNum{2}, .operation = Operation::ApplyAdd, .id = OrderId{1},
                       .reason = ApplyAddResult::DuplicateOrderId, .last = true},
@@ -269,7 +270,7 @@ TEST_F(EventBook, RejectedApplyAddSendsOneRejectedAndChangesNothing) {
     const auto order = book.find_order(OrderId{1});
     ASSERT_TRUE(order.has_value());
     EXPECT_EQ(order->side, Side::Buy);
-    EXPECT_EQ(order->qty, Qty{100});
+    EXPECT_EQ(order->open_qty, Qty{100});
     EXPECT_EQ(book.depth_at(Side::Sell, Price{18750}), Qty{0});
     EXPECT_FALSE(book.check_invariants().has_value());
 }
@@ -307,7 +308,7 @@ TEST_F(EventBook, RejectedApplyModifies) {
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                   .qty = Qty{100},
+                   .open_qty = Qty{100},
                    .last = true},
         OrderRejected{.seq = SeqNum{2}, .operation = Operation::ApplyModify, .id = OrderId{99},
                       .reason = ApplyModifyResult::UnknownOrderId, .last = true},
@@ -326,7 +327,7 @@ TEST_F(EventBook, RejectedApplyReduces) {
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                   .qty = Qty{100},
+                   .open_qty = Qty{100},
                    .last = true},
         OrderRejected{.seq = SeqNum{2}, .operation = Operation::ApplyReduce, .id = OrderId{99},
                       .reason = ApplyReduceResult::UnknownOrderId, .last = true},
@@ -366,7 +367,7 @@ TEST_F(EventBook, RejectedApplyReplaceToNoOrderIdKeepsOldOrder) {
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                   .qty = Qty{100},
+                   .open_qty = Qty{100},
                    .last = true},
         OrderRejected{.seq = SeqNum{2}, .operation = Operation::ApplyReplace, .id = OrderId{1},
                       .reason = ApplyReplaceResult::InvalidOrderId, .last = true},
@@ -392,10 +393,10 @@ TEST_F(EventBook, RejectedApplyReplaces) {
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                   .qty = Qty{100},
+                   .open_qty = Qty{100},
                    .last = true},
         OrderAdded{.seq = SeqNum{2}, .id = OrderId{2}, .side = Side::Buy, .price = Price{18742},
-                   .qty = Qty{200},
+                   .open_qty = Qty{200},
                    .last = true},
         OrderRejected{.seq = SeqNum{3}, .operation = Operation::ApplyReplace, .id = OrderId{99},
                       .reason = ApplyReplaceResult::UnknownOrderId, .last = true},
@@ -492,7 +493,7 @@ namespace {
 class MirrorListener final : public OrderBookListener {
 public:
     void on_added(const OrderAdded& e) noexcept override {
-        depth[{e.side, e.price.value()}] += e.qty.value();
+        depth[{e.side, e.price.value()}] += e.open_qty.value();
         count_end(e.last);
     }
     void on_reduced(const OrderReduced& e) noexcept override {
@@ -500,7 +501,7 @@ public:
         count_end(e.last);
     }
     void on_removed(const OrderRemoved& e) noexcept override {
-        depth[{e.side, e.price.value()}] -= e.qty.value();
+        depth[{e.side, e.price.value()}] -= e.open_qty.value();
         count_end(e.last);
     }
     void on_rejected(const OrderRejected& e) noexcept override { count_end(e.last); }
@@ -618,39 +619,39 @@ TEST(EventStream, MirrorStaysExactThroughSubmits) {
               ApplyAddResult::Accepted);
     check();
     ASSERT_EQ(book.submit_order({.id = OrderId{2}, .side = Side::Buy, .price = Price{18743},
-                           .qty = Qty{40}, .arrival_time = Timestamp{4ns}}),
+                           .total_qty = Qty{40}, .arrival_time = Timestamp{4ns}}),
               SubmitResult::Rested);
     check();
     ASSERT_EQ(book.submit_order({.id = OrderId{3}, .side = Side::Buy, .price = Price{18745},
-                           .qty = Qty{30}, .arrival_time = Timestamp{5ns}}),
+                           .total_qty = Qty{30}, .arrival_time = Timestamp{5ns}}),
               SubmitResult::Filled);
     check();
     ASSERT_EQ(book.submit_order({.id = OrderId{4}, .side = Side::Buy, .price = Price{18745},
-                           .qty = Qty{45}, .arrival_time = Timestamp{6ns}}),
+                           .total_qty = Qty{45}, .arrival_time = Timestamp{6ns}}),
               SubmitResult::Filled);
     check();
     ASSERT_EQ(book.submit_order({.id = OrderId{5}, .side = Side::Buy, .price = Price{18747},
-                           .qty = Qty{80}, .arrival_time = Timestamp{7ns}}),
+                           .total_qty = Qty{80}, .arrival_time = Timestamp{7ns}}),
               SubmitResult::PartiallyFilled);
     check();
     ASSERT_EQ(book.submit_order({.id = OrderId{6}, .side = Side::Sell, .price = Price{18744},
-                           .qty = Qty{10}, .arrival_time = Timestamp{8ns}}),
+                           .total_qty = Qty{10}, .arrival_time = Timestamp{8ns}}),
               SubmitResult::Filled);
     check();
     ASSERT_EQ(book.submit_order({.id = OrderId{7}, .side = Side::Sell, .price = Price{18740},
-                           .qty = Qty{0}, .arrival_time = Timestamp{9ns}}),
+                           .total_qty = Qty{0}, .arrival_time = Timestamp{9ns}}),
               SubmitResult::ZeroQuantity);
     check();
     ASSERT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Sell, .price = Price{18741},
-                           .qty = Qty{5}, .arrival_time = Timestamp{10ns}}),
+                           .total_qty = Qty{5}, .arrival_time = Timestamp{10ns}}),
               SubmitResult::DuplicateOrderId);
     check();
     ASSERT_EQ(book.submit_order({.id = OrderId{8}, .side = Side::Sell, .price = Price{18748},
-                           .qty = Qty{5}, .arrival_time = Timestamp{11ns}}),
+                           .total_qty = Qty{5}, .arrival_time = Timestamp{11ns}}),
               SubmitResult::Rested);
     check();
     ASSERT_EQ(book.submit_order({.id = OrderId{9}, .side = Side::Sell, .price = Price{18747},
-                           .qty = Qty{20}, .arrival_time = Timestamp{12ns}}),
+                           .total_qty = Qty{20}, .arrival_time = Timestamp{12ns}}),
               SubmitResult::Filled);
     check();
 }
@@ -690,35 +691,35 @@ TEST(EventStream, MirrorStaysExactThroughModifies) {
     ASSERT_EQ(book.apply_add(OrderId{2}, Side::Buy, Price{18743}, Qty{40}, Timestamp{4ns}),
               ApplyAddResult::Accepted);
     check();
-    ASSERT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18742}, .qty = Qty{60},
+    ASSERT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18742}, .total_qty = Qty{60},
                                  .arrival_time = Timestamp{5ns}}),
               ModifyResult::KeptPriority);
     check();
-    ASSERT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18742}, .qty = Qty{60},
+    ASSERT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18742}, .total_qty = Qty{60},
                                  .arrival_time = Timestamp{6ns}}),
               ModifyResult::Unchanged);
     check();
-    ASSERT_EQ(book.modify_order({.id = OrderId{2}, .price = Price{18743}, .qty = Qty{90},
+    ASSERT_EQ(book.modify_order({.id = OrderId{2}, .price = Price{18743}, .total_qty = Qty{90},
                                  .arrival_time = Timestamp{7ns}}),
               ModifyResult::LostPriority);
     check();
-    ASSERT_EQ(book.modify_order({.id = OrderId{2}, .price = Price{18745}, .qty = Qty{90},
+    ASSERT_EQ(book.modify_order({.id = OrderId{2}, .price = Price{18745}, .total_qty = Qty{90},
                                  .arrival_time = Timestamp{8ns}}),
               ModifyResult::PartiallyFilled);
     check();
-    ASSERT_EQ(book.modify_order({.id = OrderId{11}, .price = Price{18745}, .qty = Qty{50},
+    ASSERT_EQ(book.modify_order({.id = OrderId{11}, .price = Price{18745}, .total_qty = Qty{50},
                                  .arrival_time = Timestamp{9ns}}),
               ModifyResult::PartiallyFilled);
     check();
-    ASSERT_EQ(book.modify_order({.id = OrderId{11}, .price = Price{18742}, .qty = Qty{35},
+    ASSERT_EQ(book.modify_order({.id = OrderId{11}, .price = Price{18742}, .total_qty = Qty{35},
                                  .arrival_time = Timestamp{10ns}}),
               ModifyResult::Filled);
     check();
-    ASSERT_EQ(book.modify_order({.id = OrderId{99}, .price = Price{18742}, .qty = Qty{10},
+    ASSERT_EQ(book.modify_order({.id = OrderId{99}, .price = Price{18742}, .total_qty = Qty{10},
                                  .arrival_time = Timestamp{11ns}}),
               ModifyResult::UnknownOrderId);
     check();
-    ASSERT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18742}, .qty = Qty{0},
+    ASSERT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18742}, .total_qty = Qty{0},
                                  .arrival_time = Timestamp{12ns}}),
               ModifyResult::ZeroQuantity);
     check();
@@ -790,12 +791,12 @@ TEST(LifecycleEvents, DefaultListenerIgnoresThem) {
     NullListener listener;
     OrderBookListener& base = listener;
     base.on_accepted(OrderAccepted{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy,
-                                   .price = Price{18745}, .qty = Qty{75},
+                                   .price = Price{18745}, .total_qty = Qty{75},
                                    .arrival_time = Timestamp{1ns}, .last = false});
-    base.on_ended(OrderEnded{.seq = SeqNum{2}, .id = OrderId{1}, .qty = Qty{0},
+    base.on_ended(OrderEnded{.seq = SeqNum{2}, .id = OrderId{1}, .unfilled_qty = Qty{0},
                              .reason = EndReason::Filled, .last = true});
     base.on_modified(OrderModified{.seq = SeqNum{3}, .id = OrderId{2}, .side = Side::Sell,
-                                   .price = Price{18746}, .qty = Qty{50},
+                                   .price = Price{18746}, .open_qty = Qty{50},
                                    .arrival_time = Timestamp{2ns}, .last = true});
     SUCCEED();
 }
@@ -817,9 +818,9 @@ TEST_F(EventBook, CancelOrderSendsTheSameEventsAsApplyCancel) {
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Sell, .price = Price{18745},
-                   .qty = Qty{40}, .last = true},
+                   .open_qty = Qty{40}, .last = true},
         OrderRemoved{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Sell,
-                     .price = Price{18745}, .qty = Qty{40}, .reason = RemoveReason::Cancelled,
+                     .price = Price{18745}, .open_qty = Qty{40}, .reason = RemoveReason::Cancelled,
                      .last = true},
     };
     EXPECT_EQ(recorder.events, expected);
@@ -842,7 +843,7 @@ TEST_F(EventBook, CancelOrderRemovesWhatASubmitLeftResting) {
     ASSERT_EQ(book.apply_add(OrderId{1}, Side::Sell, Price{18745}, Qty{30}, Timestamp{1ns}),
               ApplyAddResult::Accepted);
     ASSERT_EQ(book.submit_order({.id = OrderId{2}, .side = Side::Buy, .price = Price{18745},
-                                 .qty = Qty{100}, .arrival_time = Timestamp{2ns}}),
+                                 .total_qty = Qty{100}, .arrival_time = Timestamp{2ns}}),
               SubmitResult::PartiallyFilled);
     recorder.events.clear();
 
@@ -850,7 +851,7 @@ TEST_F(EventBook, CancelOrderRemovesWhatASubmitLeftResting) {
 
     const std::vector<BookEvent> expected{
         OrderRemoved{.seq = SeqNum{6}, .id = OrderId{2}, .side = Side::Buy, .price = Price{18745},
-                     .qty = Qty{70}, .reason = RemoveReason::Cancelled, .last = true},
+                     .open_qty = Qty{70}, .reason = RemoveReason::Cancelled, .last = true},
     };
     EXPECT_EQ(recorder.events, expected);
     EXPECT_FALSE(book.best_bid().has_value());
