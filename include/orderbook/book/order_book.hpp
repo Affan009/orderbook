@@ -30,6 +30,14 @@ struct OrderRequest {
     core::Timestamp arrival_time;
 };
 
+// What a trader asks modify_order for: the order's new terms; the side stays as it rests.
+struct ModifyRequest {
+    core::OrderId id;
+    core::Price price;
+    core::Qty qty;
+    core::Timestamp arrival_time;
+};
+
 // Orderbook structure that collects and sorts bids and asks according to price level.
 class OrderBook {
 public:
@@ -39,6 +47,7 @@ public:
     // Trader calls: requests that may trade.
     [[nodiscard]] SubmitResult submit_order(const OrderRequest& request);
     [[nodiscard]] CancelResult cancel_order(core::OrderId id);
+    [[nodiscard]] ModifyResult modify_order(const ModifyRequest& request);
 
     // Feed calls: copy what a feed reported; these never trade.
     [[nodiscard]] ApplyAddResult apply_add(

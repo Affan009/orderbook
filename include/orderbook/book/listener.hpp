@@ -17,6 +17,7 @@ public:
     virtual void on_trade(const Trade&) noexcept {}
     virtual void on_accepted(const OrderAccepted&) noexcept {}
     virtual void on_ended(const OrderEnded&) noexcept {}
+    virtual void on_modified(const OrderModified&) noexcept {}
 };
 
 // The default listener: ignores everything.

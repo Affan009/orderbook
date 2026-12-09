@@ -71,6 +71,13 @@ inline void PrintTo(const OrderEnded& e, std::ostream* os) {
     *os << "Ended{seq=" << e.seq.value() << " id=" << e.id.value() << " qty=" << e.qty.value()
         << " reason=" << static_cast<int>(e.reason) << " last=" << e.last << "}";
 }
+inline void PrintTo(const OrderModified& e, std::ostream* os) {
+    *os << "Modified{seq=" << e.seq.value() << " id=" << e.id.value()
+        << " side=" << static_cast<int>(e.side)
+        << " price=" << e.price.value() << " qty=" << e.qty.value()
+        << " arrival_ns=" << e.arrival_time.time_since_epoch().count() << " last=" << e.last
+        << "}";
+}
 // Results print by name, so a failed result check reads "Rested vs Filled", not two numbers.
 inline void PrintTo(SubmitResult r, std::ostream* os) {
     switch (r) {
@@ -83,6 +90,18 @@ inline void PrintTo(SubmitResult r, std::ostream* os) {
         case SubmitResult::InvalidSide: *os << "InvalidSide"; return;
     }
     *os << "SubmitResult(" << static_cast<int>(r) << ")";
+}
+inline void PrintTo(ModifyResult r, std::ostream* os) {
+    switch (r) {
+        case ModifyResult::Unchanged: *os << "Unchanged"; return;
+        case ModifyResult::KeptPriority: *os << "KeptPriority"; return;
+        case ModifyResult::LostPriority: *os << "LostPriority"; return;
+        case ModifyResult::PartiallyFilled: *os << "PartiallyFilled"; return;
+        case ModifyResult::Filled: *os << "Filled"; return;
+        case ModifyResult::UnknownOrderId: *os << "UnknownOrderId"; return;
+        case ModifyResult::ZeroQuantity: *os << "ZeroQuantity"; return;
+    }
+    *os << "ModifyResult(" << static_cast<int>(r) << ")";
 }
 inline void PrintTo(ApplyExecuteResult r, std::ostream* os) {
     switch (r) {
@@ -108,6 +127,7 @@ public:
     using Trade = orderbook::book::Trade;
     using OrderAccepted = orderbook::book::OrderAccepted;
     using OrderEnded = orderbook::book::OrderEnded;
+    using OrderModified = orderbook::book::OrderModified;
 
     void on_added(const OrderAdded& e) noexcept override { events.emplace_back(e); }
     void on_reduced(const OrderReduced& e) noexcept override { events.emplace_back(e); }
@@ -116,16 +136,18 @@ public:
     void on_trade(const Trade& e) noexcept override { events.emplace_back(e); }
     void on_accepted(const OrderAccepted& e) noexcept override { events.emplace_back(e); }
     void on_ended(const OrderEnded& e) noexcept override { events.emplace_back(e); }
+    void on_modified(const OrderModified& e) noexcept override { events.emplace_back(e); }
 
     std::vector<orderbook::book::BookEvent> events;
 };
 
-// Shared setup for the matching tests (submit_test, sweep_test): a book with a recording listener.
+// Shared setup for the matching tests (submit, sweep, execute, modify): a book with a recording
+// listener.
 class MatchingBook : public ::testing::Test {
 protected:
     // Puts a resting order on the book through the book-builder entry (tested on its own), then
-    // forgets its event, so each test's list holds only what submit sent. The sequence number
-    // still moves on: one setup order uses seq 1, two use 1 and 2.
+    // forgets its event, so each test's list holds only what the tested call sent. The sequence
+    // number still moves on: one setup order uses seq 1, two use 1 and 2.
     void rest(orderbook::core::OrderId id, orderbook::core::Side side, orderbook::core::Price price,
               orderbook::core::Qty qty, orderbook::core::Timestamp time) {
         ASSERT_EQ(book.apply_add(id, side, price, qty, time),

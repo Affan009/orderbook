@@ -31,6 +31,8 @@ void OrderBook::send(const Event& event) {
         listener_->on_accepted(event);
     } else if constexpr (std::is_same_v<Event, OrderEnded>) {
         listener_->on_ended(event);
+    } else if constexpr (std::is_same_v<Event, OrderModified>) {
+        listener_->on_modified(event);
     } else {
         static_assert(std::is_same_v<Event, OrderRejected>, "send: unknown event type");
         listener_->on_rejected(event);
@@ -404,6 +406,78 @@ core::Qty OrderBook::match_orders(const OrderRequest& request) {
     }
 
     return remaining_qty;
+}
+
+ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
+    assert(!in_callback_ && "Listener must not call back into the order book");
+
+    const auto map_it = orders_by_id_.find(request.id);
+    if (map_it == orders_by_id_.end()) {
+        return reject(Operation::Modify, request.id, ModifyResult::UnknownOrderId);
+    }
+    if (request.qty == core::Qty{0}) {
+        return reject(Operation::Modify, request.id, ModifyResult::ZeroQuantity);
+    }
+
+    const auto order_it = map_it->second;
+    const core::Side order_side = order_it->side;
+    const core::Qty order_qty = order_it->qty;
+
+    const bool same_price = (request.price == order_it->price);
+    const bool unchanged = (same_price && request.qty == order_qty);
+
+    // Every accepted modify opens with OrderModified; when nothing changes it is also the last.
+    send(OrderModified{.seq = core::SeqNum{next_seq_++}, .id = request.id,
+                       .side = order_side, .price = request.price,
+                       .qty = request.qty, .arrival_time = request.arrival_time,
+                       .last = unchanged});
+
+    if (unchanged) return ModifyResult::Unchanged;
+
+    // Same price and smaller: the order keeps its priority.
+    if (same_price && request.qty < order_qty) {
+        const core::Qty by = order_qty - request.qty;
+        const Order reduced = reduce_resting(order_it, by);
+        send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
+                          .side = reduced.side, .price = reduced.price,
+                          .qty = reduced.qty,
+                          .by = by,
+                          .reason = ReduceReason::Modified, .last = true});
+        return ModifyResult::KeptPriority;
+    }
+
+    // A new price or a larger quantity loses priority: the order leaves, then meets the book
+    // as a taker.
+    const Order removed = remove_resting(order_it);
+    send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
+                      .side = removed.side, .price = removed.price,
+                      .qty = removed.qty,
+                      .reason = RemoveReason::Modified, .last = false});
+
+    const OrderRequest taker_request{.id = request.id, .side = order_side,
+                                      .price = request.price, .qty = request.qty,
+                                      .arrival_time = request.arrival_time};
+    const core::Qty remaining_qty = match_orders(taker_request);
+
+    // Whatever is left rests at the new price, behind the orders already there.
+    if (remaining_qty > core::Qty{0}) {
+        insert_resting(Order{.id = request.id, .side = order_side,
+                             .price = request.price, .qty = remaining_qty,
+                             .arrival_time = request.arrival_time});
+        send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
+                        .side = order_side, .price = request.price,
+                        .qty = remaining_qty, .last = true});
+
+        assert(!is_crossed() && "Book must be uncrossed");
+        return (remaining_qty == request.qty) ?
+                ModifyResult::LostPriority : ModifyResult::PartiallyFilled;
+    }
+
+    send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id, .qty = remaining_qty,
+                    .reason = EndReason::Filled, .last = true});
+    assert(!is_crossed() && "Book must be uncrossed");
+
+    return ModifyResult::Filled;
 }
 
 bool OrderBook::is_crossed() const {

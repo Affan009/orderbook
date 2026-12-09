@@ -64,6 +64,7 @@ add_executable(orderbook_book_tests
     tests/book/submit_test.cpp
     tests/book/sweep_test.cpp
     tests/book/execute_test.cpp
+    tests/book/modify_test.cpp
 )
 target_link_libraries(orderbook_book_tests PRIVATE orderbook::book GTest::gmock GTest::gtest_main)
 target_compile_options(orderbook_book_tests PRIVATE -Wall -Wextra -Wpedantic)

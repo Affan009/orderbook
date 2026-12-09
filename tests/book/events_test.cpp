@@ -21,6 +21,7 @@ using orderbook::book::ApplyReplaceResult;
 using orderbook::book::BookEvent;
 using orderbook::book::CancelResult;
 using orderbook::book::EndReason;
+using orderbook::book::ModifyResult;
 using orderbook::book::NullListener;
 using orderbook::book::Operation;
 using orderbook::book::OrderAccepted;
@@ -28,6 +29,7 @@ using orderbook::book::OrderAdded;
 using orderbook::book::OrderBook;
 using orderbook::book::OrderBookListener;
 using orderbook::book::OrderEnded;
+using orderbook::book::OrderModified;
 using orderbook::book::OrderReduced;
 using orderbook::book::OrderRejected;
 using orderbook::book::OrderRemoved;
@@ -508,6 +510,7 @@ public:
     // Lifecycle events change no depth either; they count for `last` only.
     void on_accepted(const OrderAccepted& e) noexcept override { count_end(e.last); }
     void on_ended(const OrderEnded& e) noexcept override { count_end(e.last); }
+    void on_modified(const OrderModified& e) noexcept override { count_end(e.last); }
 
     std::map<std::pair<Side, std::int64_t>, std::int64_t> depth;
     int calls_ended = 0;
@@ -652,6 +655,74 @@ TEST(EventStream, MirrorStaysExactThroughSubmits) {
     check();
 }
 
+// The same check through the trader's modify: every outcome, including ones that trade and the
+// one whose only event is OrderModified. Book after each call, worked by hand:
+//  4. asks 18745: 75 (id 10), 18746: 50 (id 11); bids 18743: 40 (id 2), 18742: 100 (id 1)
+//  5. 1 down to 60, same price: keeps priority          -> bids 18742: 60
+//  6. 1 to the same terms again: unchanged              -> unchanged
+//  7. 2 up to 90, same price: loses priority            -> bids 18743: 90
+//  8. 2 to 18745: takes all 75 of id 10, rests 15       -> asks 18746: 50;
+//                                                           bids 18745: 15, 18742: 60
+//  9. 11 down to 18745: takes the 15 of id 2, rests 35  -> asks 18745: 35; bids 18742: 60
+// 10. 11 down to 18742 with 35: takes 35 of id 1        -> asks empty; bids 18742: 25
+// 11. modify of an unknown id: rejected                 -> unchanged
+// 12. modify of id 1 to zero quantity: rejected         -> unchanged
+TEST(EventStream, MirrorStaysExactThroughModifies) {
+    MirrorListener mirror;
+    OrderBook book{mirror};
+    int calls = 0;
+
+    const auto check = [&] {
+        expect_mirror_matches(book, mirror, ++calls);
+        EXPECT_FALSE(book.is_crossed()) << "after call " << calls;
+    };
+
+    ASSERT_EQ(book.apply_add(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{1ns}),
+              ApplyAddResult::Accepted);
+    check();
+    ASSERT_EQ(book.apply_add(OrderId{11}, Side::Sell, Price{18746}, Qty{50}, Timestamp{2ns}),
+              ApplyAddResult::Accepted);
+    check();
+    ASSERT_EQ(book.apply_add(OrderId{1}, Side::Buy, Price{18742}, Qty{100}, Timestamp{3ns}),
+              ApplyAddResult::Accepted);
+    check();
+    ASSERT_EQ(book.apply_add(OrderId{2}, Side::Buy, Price{18743}, Qty{40}, Timestamp{4ns}),
+              ApplyAddResult::Accepted);
+    check();
+    ASSERT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18742}, .qty = Qty{60},
+                                 .arrival_time = Timestamp{5ns}}),
+              ModifyResult::KeptPriority);
+    check();
+    ASSERT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18742}, .qty = Qty{60},
+                                 .arrival_time = Timestamp{6ns}}),
+              ModifyResult::Unchanged);
+    check();
+    ASSERT_EQ(book.modify_order({.id = OrderId{2}, .price = Price{18743}, .qty = Qty{90},
+                                 .arrival_time = Timestamp{7ns}}),
+              ModifyResult::LostPriority);
+    check();
+    ASSERT_EQ(book.modify_order({.id = OrderId{2}, .price = Price{18745}, .qty = Qty{90},
+                                 .arrival_time = Timestamp{8ns}}),
+              ModifyResult::PartiallyFilled);
+    check();
+    ASSERT_EQ(book.modify_order({.id = OrderId{11}, .price = Price{18745}, .qty = Qty{50},
+                                 .arrival_time = Timestamp{9ns}}),
+              ModifyResult::PartiallyFilled);
+    check();
+    ASSERT_EQ(book.modify_order({.id = OrderId{11}, .price = Price{18742}, .qty = Qty{35},
+                                 .arrival_time = Timestamp{10ns}}),
+              ModifyResult::Filled);
+    check();
+    ASSERT_EQ(book.modify_order({.id = OrderId{99}, .price = Price{18742}, .qty = Qty{10},
+                                 .arrival_time = Timestamp{11ns}}),
+              ModifyResult::UnknownOrderId);
+    check();
+    ASSERT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18742}, .qty = Qty{0},
+                                 .arrival_time = Timestamp{12ns}}),
+              ModifyResult::ZeroQuantity);
+    check();
+}
+
 // ---------- The trade event ----------
 // These check the event itself; trades sent by the book are tested in submit and sweep tests.
 
@@ -705,13 +776,15 @@ TEST(TradeEvent, DefaultListenerIgnoresTrades) {
 
 // ---------- Lifecycle events ----------
 
-// Same rules for the two lifecycle events: copyable as raw bytes. (The size check on BookEvent
-// above now covers all seven event types.)
+// Same rules for the three lifecycle events: copyable as raw bytes. (The size check on BookEvent
+// above now covers all eight event types.)
 static_assert(std::is_trivially_copyable_v<OrderAccepted>,
               "OrderAccepted must be copyable as raw bytes");
 static_assert(std::is_trivially_copyable_v<OrderEnded>, "OrderEnded must be copyable as raw bytes");
+static_assert(std::is_trivially_copyable_v<OrderModified>,
+              "OrderModified must be copyable as raw bytes");
 
-// The default listener accepts both lifecycle events and does nothing.
+// The default listener accepts all three lifecycle events and does nothing.
 TEST(LifecycleEvents, DefaultListenerIgnoresThem) {
     NullListener listener;
     OrderBookListener& base = listener;
@@ -720,6 +793,9 @@ TEST(LifecycleEvents, DefaultListenerIgnoresThem) {
                                    .arrival_time = Timestamp{1ns}, .last = false});
     base.on_ended(OrderEnded{.seq = SeqNum{2}, .id = OrderId{1}, .qty = Qty{0},
                              .reason = EndReason::Filled, .last = true});
+    base.on_modified(OrderModified{.seq = SeqNum{3}, .id = OrderId{2}, .side = Side::Sell,
+                                   .price = Price{18746}, .qty = Qty{50},
+                                   .arrival_time = Timestamp{2ns}, .last = true});
     SUCCEED();
 }
 

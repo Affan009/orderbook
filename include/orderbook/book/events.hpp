@@ -17,15 +17,15 @@ enum class ReduceReason : std::uint8_t { Reduced, Modified, Filled };
 // Tells the reason an order ended without ever resting in the book.
 enum class EndReason : std::uint8_t { Filled };
 
-// Tells which call a rejection came from (Modify: the trader's modify_order, built at 3.6).
+// Tells which call a rejection came from (Modify: the trader's modify_order).
 enum class Operation : std::uint8_t {
-    Submit, Modify, Cancel, ApplyAdd, ApplyModify,
+    Submit, Cancel, Modify, ApplyAdd, ApplyModify,
     ApplyReplace, ApplyReduce, ApplyCancel, ApplyExecute
 };
 
-// Holds the result value the rejected call returned: one of the eight result enums.
+// Holds the result value the rejected call returned: one of the nine result enums.
 using RejectReason = std::variant<
-    SubmitResult, CancelResult, ApplyAddResult, ApplyCancelResult,
+    SubmitResult, CancelResult, ModifyResult, ApplyAddResult, ApplyCancelResult,
     ApplyModifyResult, ApplyReduceResult, ApplyReplaceResult, ApplyExecuteResult
 >;
 
@@ -117,10 +117,23 @@ struct OrderEnded {
     bool operator==(const OrderEnded&) const = default;
 };
 
+// A trader's modify was accepted; the book changes follow.
+struct OrderModified {
+    core::SeqNum seq;
+    core::OrderId id;
+    core::Side side;
+    core::Price price;
+    core::Qty qty;
+    core::Timestamp arrival_time;
+    bool last;
+
+    bool operator==(const OrderModified&) const = default;
+};
+
 // Any one of the events: for code that keeps or forwards a single stream of them.
 using BookEvent = std::variant<
-    OrderAdded, OrderReduced, OrderRemoved,
-    OrderRejected, Trade, OrderAccepted, OrderEnded
+    OrderAdded, OrderReduced, OrderRemoved, OrderRejected,
+    Trade, OrderAccepted, OrderEnded, OrderModified
 >;
 
 } // namespace orderbook::book
