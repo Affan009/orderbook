@@ -105,6 +105,10 @@ private:
     // Returns the order after the cut.
     Order reduce_resting(Level::iterator order_it, core::Qty by);
 
+    // Part of the order trades: adds `filled_qty` to its executed_qty, then cuts its open
+    // quantity by it; it keeps its place. Returns the order after the cut.
+    Order partial_fill_resting(Level::iterator order_it, core::Qty filled_qty);
+
     // The four storage operations matching uses; `side` is the resting side.
     // A copy of the front order of that side's best level, or nothing if the side is empty.
     std::optional<Order> best_front(core::Side side) const;
@@ -113,10 +117,10 @@ private:
     // Returns the removed order.
     Order remove_front(core::Side side);
 
-    // Part of the front order trades: cuts it by `by` (less than its open quantity), adds `by` to
-    // its executed_qty, and keeps its place. The side must not be empty. Returns the order after
-    // the cut.
-    Order partial_fill_front(core::Side side, core::Qty by);
+    // Part of the front order trades: hands it to partial_fill_resting, which adds `filled_qty`
+    // to its executed_qty and cuts its open quantity by it (less than its open quantity); it
+    // keeps its place. The side must not be empty. Returns the order after the cut.
+    Order partial_fill_front(core::Side side, core::Qty filled_qty);
 
     // Trades the request against the other side, best price first and oldest first within a level,
     // until it is filled or the next price is beyond its limit. Returns the quantity left.

@@ -10,20 +10,26 @@
 
 | Operation | Example | Effect |
 |---|---|---|
-| `apply_add(id, side, price, qty, time)` | Alice: buy 100 @ 18742 | adds an order with the given parameters to the back of its price level queue in the order book. It rejects duplicate order id and zero quantity. |
+| `apply_add(id, side, price, open_qty, time)` | Alice: buy 100 @ 18742 | adds an order with the given parameters to the back of its price level queue in the order book. It rejects the id `no_order_id`, the side `Side::None`, a duplicate order id and zero quantity. |
 | `best_bid()` / `best_ask()` | → 18742 / 18745 | returns the best price for that side, or nothing if that side is empty. |
 | `depth_at(side, price)` | buy @ 18742 → 300 | returns the depth (total resting quantity) of the given side on the given price level. It returns 0 qty if no orders rest at that price. |
 | `apply_cancel(id)` | cancel #1 | removes an order from its queue, and subtracts from that price level's depth. It erases the level if it becomes empty. It rejects unknown order ids. |
 | `cancel_order(id)` | trader cancels #1 | the trader's cancel: the same effect as `apply_cancel`. |
-| `apply_modify(id, price, qty, time)` | #1 to 60 @ 18742 | modifies the order's price and quantity which may result in changing its priority. A smaller quantity at the same price (or no change at all) keeps its place and arrival time; any other change sends it to the back of the queue with time. It rejects unknown order ids and zero quantity. |
+| `apply_modify(id, price, open_qty, time)` | #1 to 60 @ 18742 | modifies the order's price and open quantity which may result in changing its priority. A smaller quantity at the same price (or no change at all) keeps its place and arrival time; any other change sends it to the back of the queue with time. It rejects unknown order ids and zero quantity. |
 | `apply_reduce(id, by)` | #1 by 30 | lowers the order's quantity by `by` and keeps its place; if `by` is at least what is left, then it removes the order entirely. It rejects unknown order ids and zero quantity. |
-| `apply_replace(old_id, new_id, price, qty, time)` | #1 → #7 @ 18742 | retires `old_id` and adds `new_id` at the back with the old order’s side and the given `price`, `qty` and `time`. It rejects unknown old order id, zero quantity and a `new_id` that is already present. |
+| `apply_replace(old_id, new_id, price, open_qty, time)` | #1 → #7 @ 18742 | retires `old_id` and adds `new_id` at the back with the old order’s side and the given `price`, `open_qty` and `time`; the new order starts with nothing executed. It rejects unknown old order id, zero quantity, a `new_id` of `no_order_id` and a `new_id` that is already present. |
+| `apply_execute(id, fill_qty, trade_id, price, printable)` | #1 traded 40 | copies a feed's execution: the order's open quantity goes down by what traded, and it leaves the book when nothing is left (see `matching.md`). It rejects unknown order ids and zero quantity. |
+| `submit_order(request)` | Bob: buy 120 @ 18745 | the trader's new order, which may trade before it rests (see `matching.md`). |
+| `modify_order(request)` | #1 to a total of 60 | the trader's modify, which may trade when it crosses (see `matching.md`). |
 | `find_order(id)` | #2 → 200 @ 18742 | returns a copy of the resting order, or nothing if the id doesn't correspond to an order. |
 | `queue_ahead(id)` | #2 → 100 | returns the total quantity ahead of the order in the queue at its price, or nothing if the id doesn't correspond to an order. |
 
 ## The order struct
 
-* The book stores one `Order` object per resting order, which contains the fields `{ id, side, price, qty, arrival_time }` for the order. The field types and their rules are described in `core.md`.
+* The book stores one `Order` object per resting order, which contains the fields `{ id, side, price, open_qty, executed_qty, arrival_time }` for the order. The field types and their rules are described in `core.md`.
+* `open_qty` is what still waits in the book; `executed_qty` is what has already traded. The order's total is their sum, so it is not stored. The book needs `executed_qty` because a trader's modify gives the new total, and what already traded counts against it (see "Three quantities of an order" in `matching.md`).
+* A fill adds to `executed_qty`; a reduction or cancel does not, because nothing traded. An order that moves to a new id by `apply_replace` is a new order, so it starts at 0.
+* The struct is 48 bytes: five 8-byte fields and `side`, whose one byte is padded to eight.
 * It is a plain struct and not a class because it has no rules to enforce. Any combination of valid values is a valid order because each field's type enforces its own checks (for example: `Qty` is never negative).
 * Its fields are public as they are the interface that the caller directly reads (`order.price`). So they have no trailing underscore, which marks the private fields of a class.
 * It doesn't store the trader or the instrument, as they don't affect the working of a book.
@@ -59,26 +65,26 @@
 ## Changing an order
 
 * A resting order can change in four ways. A trader asks the exchange to modify it (a new price and quantity) or to cancel it; a market data feed reports that an order was reduced (part of it cancelled) or replaced (moved to a new id). The book serves both callers, the matching engine and anyone rebuilding the book from a feed.
-* The two callers use separate calls (decision 0018). A trader's calls are plain verbs (`submit_order`, `cancel_order`, and `modify_order` from step 3.6) and may trade. A feed's calls start with `apply_` and only copy what the feed reported, so they never trade: the feed reports any trades itself, as their own messages.
-* `apply_modify` states what the order should become, that is, a target state, so resending the same price and quantity is allowed and changes nothing. `apply_reduce` states how much the quantity is reduced `by`, so reducing by zero is rejected: a feed never reports zero, so a zero can only come from a bug, such as a parser error, and is rejected.
+* The two callers use separate calls. A trader's calls are plain verbs (`submit_order`, `cancel_order` and `modify_order`) and may trade. A feed's calls start with `apply_` and only copy what the feed reported, so they never trade: the feed reports any trades itself, as their own messages.
+* `apply_modify` states what the order should become, that is, a target state, so resending the same price and quantity is allowed and changes nothing. Its quantity is the open quantity, because the venue has already applied its own rules; `modify_order`'s quantity is the trader's new total instead (see `matching.md`). `apply_reduce` states how much the quantity is reduced `by`, so reducing by zero is rejected: a feed never reports zero, so a zero can only come from a bug, such as a parser error, and is rejected.
 * Priority follows CME's rules: a smaller quantity at the same price keeps its place, because it only gives up part of its claim, which helps the orders behind it and harms no one. A price change or a larger quantity goes to the back of the queue with a new arrival time, because otherwise it would get more, or a different price, ahead of orders that arrived earlier.
 * `apply_replace` handles ITCH's Order Replace message: the old id is retired and the new one joins the back of the queue with the given details. The message does not carry the side of the order, so it is copied from the old order.
 * Cancelling an unknown id is a normal event, not an error: an order can be filled just before the cancel arrives. It returns `UnknownOrderId` instead of throwing.
 * Every operation checks everything before it changes anything, so a rejected request leaves the book exactly as it was.
-* Every operation changes the book only through three private helpers: `insert_resting`, `remove_resting` and `reduce_resting`. They change storage and never send events.
+* Every operation changes the book only through four private helpers: `insert_resting`, `remove_resting`, `reduce_resting` and `partial_fill_resting`. They change storage and never send events. `partial_fill_resting` is the one place a fill is counted: it adds to the order's `executed_qty`, then cuts it like `reduce_resting`. Both a fill in matching and a feed's partial execution go through it, so neither can forget the count.
 * No public operation calls another one, because public operations send events which are specific to them. Calling another operation inside one would emit the wrong event: a modify built from `apply_cancel` would report its removal with reason `Cancelled` instead of `Modified`.
 
 ## Queries and results
 
 * `best_bid()` and `best_ask()` return `std::optional<Price>` because for empty sides, we can return `std::nullopt` instead of a sentinel value. The reason for not using a sentinel (like 0 or -1) is because they may be valid prices. With `optional`, the "no price" case is visible in the return type.
-* `apply_add` returns an `ApplyAddResult` enum: `Accepted`, `ZeroQuantity` or `DuplicateOrderId`. It is `[[nodiscard]]`, so the compiler warns when the return value is not checked.
+* `apply_add` returns an `ApplyAddResult` enum: `Accepted`, `InvalidOrderId`, `InvalidSide`, `DuplicateOrderId` or `ZeroQuantity`. It is `[[nodiscard]]`, so the compiler warns when the return value is not checked.
 * Note: **Why an `ApplyAddResult` enum and not a `bool` or an exception?** A bool can say true or false, but not why the order was rejected. An exception also doesn't fit as they are meant for unexpected failures and are slow when thrown, while rejections are a routine part of a book's work.
-* A rejected order leaves the book unchanged, because both checks run before anything is modified.
+* A rejected order leaves the book unchanged, because all its checks run before anything is modified.
 * A negative quantity isn't a rejection, because `Qty` must always be non-negative, so it is a programming error rather than a routine input. The `assert` in `Qty` catches it in debug builds, but is removed in the release builds, so inputs from outside the program must be validated before it becomes a `Qty`.
 * `find_order(id)` returns a copy of the order, wrapped in `std::optional`, so a caller can look at it but cannot change the book through it.
 * `queue_ahead(id)` returns `std::optional<Qty>`: `Qty{0}` means that there are no orders ahead of it, i.e., it is the first in the queue. Nothing means the order is not present in the book. If both returned 0, a cancelled order would look like it is the first in the queue, which would mislead the backtester.
 * `depth_at` returns `Qty{0}` for an empty price instead, because for a price, "no orders" and "zero depth" are equivalent.
-* Every operation that changes the book returns its own result enum (`CancelResult`, `ApplyCancelResult`, `ApplyModifyResult`, `ApplyReduceResult`, `ApplyReplaceResult`), all `[[nodiscard]]`. New rejection reasons will be added as new values in these enums, so the functions' signatures never change. What happened to the book is reported separately, as events sent to a listener (see `events.md`).
+* Every operation that changes the book returns its own result enum (`SubmitResult`, `CancelResult`, `ModifyResult`, `ApplyCancelResult`, `ApplyModifyResult`, `ApplyReduceResult`, `ApplyReplaceResult`, `ApplyExecuteResult`), all `[[nodiscard]]`. New rejection reasons will be added as new values in these enums, so the functions' signatures never change. What happened to the book is reported separately, as events sent to a listener (see `events.md`).
 
 ## Checking the book's rules
 

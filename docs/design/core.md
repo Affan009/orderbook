@@ -40,9 +40,15 @@ using Price = StrongType<struct PriceTag>;
 
 ## Side as a scoped enum
 
-* The order side is an `enum class` containing only `{ Buy, Sell }`.
+* The order side is an `enum class` containing `{ Buy, Sell, None }`.
+* `None` is never the side of an order: `submit_order` and `apply_add` refuse it. It exists for a trade that has no aggressor, so that "no side" is a named value rather than a made-up one.
 * It is stored in one byte (`std::uint8_t`), like the other enums. No struct is smaller yet, because padding keeps the next field on an 8-byte boundary; the saving appears once fields are reordered.
 * It provides safety by disallowing silent conversion to ints, and of ints to Side.
+
+## Ids that are not orders
+
+* `OrderId{0}` is named `no_order_id` and is never the id of a real order: every call that puts an order into the book refuses it. It fills a trade's taker when the taker is unknown, as in a feed's execution report.
+* `TradeId` numbers trades and `SeqNum` numbers events. Both are strong types like `OrderId`, so the three kinds of number can't be mixed up.
 
 ## Arrival time as a chrono timestamp
 

@@ -76,6 +76,11 @@ Order OrderBook::reduce_resting(Level::iterator order_it, core::Qty by) {
     return *order_it;
 }
 
+Order OrderBook::partial_fill_resting(Level::iterator order_it, core::Qty filled_qty) {
+    order_it->executed_qty += filled_qty;
+    return reduce_resting(order_it, filled_qty);
+}
+
 std::optional<Order> OrderBook::best_front(core::Side side) const {
     const bool is_buy = (side == core::Side::Buy);
     const bool side_empty = is_buy ? bids_.empty() : asks_.empty();
@@ -93,15 +98,13 @@ Order OrderBook::remove_front(core::Side side) {
     return remove_resting(level.front());
 }
 
-Order OrderBook::partial_fill_front(core::Side side, core::Qty by) {
+Order OrderBook::partial_fill_front(core::Side side, core::Qty filled_qty) {
     const bool is_buy = (side == core::Side::Buy);
     assert(!(is_buy ? bids_.empty() : asks_.empty()) &&
             "partial_fill_front needs an order on that side");
 
     Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
-    auto order_it = level.front();
-    order_it->executed_qty += by;
-    return reduce_resting(order_it, by);
+    return partial_fill_resting(level.front(), filled_qty);
 }
 
 ApplyAddResult OrderBook::apply_add(
@@ -321,8 +324,7 @@ ApplyExecuteResult OrderBook::apply_execute(
         return overfilled ? ApplyExecuteResult::Overfilled : ApplyExecuteResult::Filled;
     }
 
-    const Order reduced = reduce_resting(order_it, filled_qty);
-    order_it->executed_qty += filled_qty;
+    const Order reduced = partial_fill_resting(order_it, filled_qty);
     send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id, .side = reduced.side,
                       .price = reduced.price, .open_qty = reduced.open_qty, .by = filled_qty,
                       .reason = ReduceReason::Filled, .last = true});

@@ -3,7 +3,7 @@
 ## What matching adds
 
 * Matching is the book's second role. A trader's request may trade with orders already resting in the book; a feed's report never does (see "Changing an order" in `book.md`).
-* `submit_order(const OrderRequest&)` is the entry point for a new order. `OrderRequest` holds what a trader sends: `{ id, side, price, qty, arrival_time }`.
+* `submit_order(const OrderRequest&)` is the entry point for a new order. `OrderRequest` holds what a trader sends: `{ id, side, price, total_qty, arrival_time }`.
 * An incoming order crosses when it can trade: a buy whose price is at or above the best ask, or a sell whose price is at or below the best bid.
 * The order that arrives and trades is the taker; the resting order it trades with is the maker.
 
@@ -17,17 +17,17 @@
 
 ## `submit_order` step by step
 
-* **Check** the request: zero quantity and an id that is already in the book are refused. A refused request sends only `OrderRejected` and changes nothing; every check runs before anything is changed, so a request never trades and is then rejected.
+* **Check** the request: an id of `no_order_id`, a side of `Side::None`, zero quantity and an id that is already in the book are refused. A refused request sends only `OrderRejected` and changes nothing; every check runs before anything is changed, so a request never trades and is then rejected.
 * **Accept**: `OrderAccepted` reports the whole request as it was sent.
 * **Match**: `match_orders` trades the request against the other side and returns the quantity left.
-* **Rest or end**: if something is left, it is added to the book (`OrderAdded`); if not, the order ends without ever resting (`OrderEnded`, reason `Filled`).
+* **Rest or end**: if something is left, it is added to the book (`OrderAdded`), with what already traded as its `executed_qty`; if not, the order ends without ever resting (`OrderEnded`, reason `Filled`).
 
 | Result | When |
 |---|---|
 | `Rested` | nothing traded; the whole order rests |
 | `PartiallyFilled` | some traded, the rest rests |
 | `Filled` | all of it traded; nothing rests |
-| `DuplicateOrderId`, `ZeroQuantity` | refused before any change |
+| `InvalidOrderId`, `InvalidSide`, `DuplicateOrderId`, `ZeroQuantity` | refused before any change |
 
 ## The events of a sweep
 
@@ -47,38 +47,123 @@
 
 ## The matching loop
 
-* `match_orders` is one loop. Each pass looks at the front order of the other side's best level, stops if there is none or its price is beyond the taker's limit, trades the smaller of the two quantities, and then removes or reduces the maker. It ends when nothing is left of the taker.
+* `match_orders` is one loop. Each pass looks at the front order of the other side's best level, stops if there is none or its price is beyond the taker's limit, trades the smaller of the two quantities, and then removes or partly fills the maker. It ends when nothing is left of the taker.
 * It changes storage only through four private operations, each taking the resting side:
 
 | Operation | What it does |
 |---|---|
 | `best_front(side)` | a copy of the front order of that side's best level, or nothing if the side is empty |
 | `remove_front(side)` | removes that order (and its level if it empties); returns it |
-| `reduce_front(side, by)` | shrinks that order and keeps its place; returns it after the cut |
+| `partial_fill_front(side, by)` | part of that order trades: cuts its open quantity by `by`, adds `by` to its `executed_qty`, and keeps its place; returns it after the cut |
 | `insert_resting(order)` | puts an order at the back of its level (used for the remainder) |
 
 * The loop only ever touches the front of the best level, so it needs no iterator into storage. When a level empties, the next `best_front` simply lands on the next level.
-* `remove_front` and `reduce_front` assert that the side is not empty: they are only called right after `best_front` found a maker, so an empty side there is a bug, not a routine case.
+* The loop only holds copies, so it cannot record a fill on the real order itself. `partial_fill_front` does it, because it is the operation that reaches the stored order: it finds the front order and hands it to `partial_fill_resting`, the helper that counts every fill (see `book.md`). It is named "partial" because an order that is used up goes through `remove_front` instead, and "filled" alone already means used up everywhere else in the book.
+* `remove_front` and `partial_fill_front` assert that the side is not empty: they are only called right after `best_front` found a maker, so an empty side there is a bug, not a routine case.
 * It is a loop, not a function calling itself once per maker: a sweep through 100,000 orders would otherwise go 100,000 calls deep.
 * Each event is built from the order the change returned, so a reduced maker reports what it has left.
+
+## Three quantities of an order
+
+* Every order has three quantities, which always fit together: **total = executed + open**.
+  * `open_qty`: what still waits in the book.
+  * `executed_qty`: what has traded so far.
+  * total: what the trader wants to trade in all.
+* The book stores `open_qty` and `executed_qty` in each `Order`; the total is never stored, because it is always their sum.
+* A trade moves quantity from open to executed. A reduction or a cancel only lowers the open quantity, because nothing traded.
+* A trader speaks in totals (`OrderRequest::total_qty`, `ModifyRequest::total_qty`); the book stores what is open. Most of the arithmetic in this note converts between the two.
+
+## A trader's modify
+
+* `modify_order(const ModifyRequest&)` is the trader's way to change a resting order. `ModifyRequest` holds `{ id, price, total_qty, arrival_time }`. It has no side, because an order cannot change sides.
+* Its quantity is the order's new **total**, not its new open quantity. What has already traded counts against it, so new open = new total − executed.
+* Why a total: the trader's view of the order is always a little old. Between seeing the order and the modify arriving, other traders can trade against it. A total is the trader's intent ("sell 7 in all"), and it stays true however much traded in the meantime; an open quantity worked out from an old picture does not.
+* Example: a sell of 10 rests. A buyer takes 4, so 6 are open. The trader, not yet aware of the fill, sends a modify to 7:
+  * as a total: 7 − 4 executed = 3 open. The trader sells 7 in all, as intended.
+  * as an open quantity it would have left 7 open, on top of the 4 sold: 11 in all, which the trader never wanted.
+* The same rule read as a change: the modify moves the order by the difference between the new total and the old one. 10 → 7 is 3 fewer, so 6 open becomes 3. Both readings give the same answer every time, because the old total is the old executed plus the old open.
+* When the new total is at or below what has already traded, everything the trader wanted has traded: the rest of the order is cancelled.
+* A total of 0 is still refused (`ZeroQuantity`), not taken as a cancel: order-entry protocols require a quantity above zero, so a 0 can only be a malformed request.
+
+### `modify_order` step by step
+
+* **Check**: an unknown id and a total of 0 are refused, with only `OrderRejected` sent.
+* **Work out** the new open quantity: new total − executed, or 0 when the total is at or below what traded.
+* **Report**: every accepted modify sends `OrderModified` first, with the new price and the new open quantity. When nothing changes it is also the last event.
+* Then one of:
+  * **Nothing changes** (same price, same open quantity): `OrderModified` alone, `last = true`.
+  * **Cancelled** (new open is 0): `OrderRemoved` (reason `Modified`) with what was still open. It never trades, even at a price that would cross.
+  * **Keeps priority** (same price, smaller open quantity): `OrderReduced` (reason `Modified`). Its place and arrival time stay.
+  * **Loses priority** (a new price or a larger open quantity): `OrderRemoved` (reason `Modified`), then the order meets the book as a taker with its new open quantity, through the same `match_orders` as `submit_order`. Whatever is left rests at the new price with the request's arrival time (`OrderAdded`), behind the orders already there; if nothing is left, the order ends (`OrderEnded`, reason `Filled`).
+* An order that rests again keeps its count: its `executed_qty` is the old count plus what traded during the modify.
+
+| Result | When |
+|---|---|
+| `Unchanged` | same price and same open quantity; nothing changes |
+| `KeptPriority` | same price, smaller open quantity; the order keeps its place |
+| `LostPriority` | a new price or a larger open quantity; nothing traded, the order rests at the back |
+| `PartiallyFilled` | it lost priority, crossed and traded some; the rest rests |
+| `Filled` | it lost priority, crossed and traded all of it; nothing rests |
+| `Cancelled` | the new total is at or below what already traded; the rest is cancelled |
+| `UnknownOrderId`, `ZeroQuantity` | refused before any change |
+
+* Only `Unchanged` and `KeptPriority` keep the order's place in the queue.
+
+### The events of a crossing modify
+
+* Example: a buy of 50 @ 18742 (order A) and a sell of 30 @ 18745 (order B) rest in the book. Nothing has traded yet. A modifies to 50 @ 18745:
+
+| seq | Event | Details |
+|---|---|---|
+| 3 | `OrderModified` | A, buy 50 open @ 18745 |
+| 4 | `OrderRemoved` | A, 50 @ 18742, `Modified` |
+| 5 | `Trade` | maker B, taker A, 30 @ 18745 |
+| 6 | `OrderRemoved` | B, 30 @ 18745, `Filled` |
+| 7 | `OrderAdded` | A, 20 @ 18745, `last = true` |
+
+* The result is `PartiallyFilled`, and A rests with 20 open and 30 executed.
+* `OrderModified` comes first so that a listener facing the trader knows the removal that follows belongs to a modify, not a cancel.
+
+## Executions reported by a feed
+
+* `apply_execute(id, fill_qty, trade_id, price, printable)` copies a feed's report that part or all of a resting order traded. The book does not match: the trade already happened at the venue, and the feed reports it.
+* One call serves both kinds of execution a feed reports: with no `price`, the trade happened at the order's own price; with a `price`, at that price.
+* It sends the same pair of events a maker gets in a sweep: a `Trade`, then `OrderReduced` or `OrderRemoved` (reason `Filled`). The taker is unknown to a feed, so `taker_id` is `no_order_id`; the aggressor is the side opposite the resting order.
+* A non-printable execution sends no `Trade`, only the book change: its shares are reported later as one combined print, so sending a `Trade` now would count them twice.
+* It takes at most what rests. A feed that reports more has overstated the execution: the order is removed, the events report what really traded, and the result is `Overfilled` instead of `Filled`, so a bad feed does not go unnoticed. It is a normal result, not a rejection, because the book did change.
+* A partial execution adds the traded quantity to the order's `executed_qty`, like a fill in a sweep.
+
+| Result | When |
+|---|---|
+| `PartiallyFilled` | part of the order traded; the rest keeps its place |
+| `Filled` | the whole order traded and left the book |
+| `Overfilled` | the feed reported more than rested; the order left the book |
+| `UnknownOrderId`, `ZeroQuantity` | refused before any change |
 
 ## A crossed book
 
 * A book is crossed when its best bid is at or above its best ask (equal counts too: those two orders should have traded). `is_crossed()` reports it.
 * It is separate from `check_invariants()`. A broken structure is always a bug, but a crossed book is a market state: a feed can leave the book crossed for a moment in the middle of a group of messages. So a book built from a feed is checked only at the end of a group, and `apply_add` can build a crossed book on purpose in tests.
-* A book used for matching is never crossed after a `submit_order`. Debug builds check this with an `assert` on both ways out of `submit_order`.
+* A book used for matching is never crossed after a `submit_order` or a `modify_order`. Debug builds check this with an `assert` on every way out of both that can leave the book changed by matching.
 
 ## Alternatives considered
 
 * Matching written inside `submit_order`: fine for one entry point, but any other call that may trade would need its own copy, so the loop is a separate function.
 * The loop reading the level maps directly: shorter, but tied to this storage. Written over four operations, the same loop works for any storage that provides them.
 * The loop holding iterators into a level: faster to write at first, but an iterator becomes invalid once its order or level is erased.
+* `modify_order` calling `submit_order` for an order that loses priority: shorter, but `submit_order` sends `OrderAccepted` and refuses an id that is in the book, so it would report a modify as a new order. Both share `match_orders` instead, and each rests or ends the order itself.
+* A modify's quantity as the new open quantity: simpler to read, but a fill on the way can make the trader trade more than they ever asked for.
+* A modify that sends the change itself ("3 fewer"): also safe against fills on the way, but sending it twice applies it twice, while a total sent twice is still the same total.
 
 ## References
 
 - Donadio, S., Ghosh, S., & Rossier, R. (2022). *Developing High-Frequency Trading Systems*. Packt.
 - Ghosh, S. (2023). *Building Low Latency Applications with C++*. Packt. https://github.com/PacktPublishing/Building-Low-Latency-Applications-with-CPP
 - CME Group. *CME Globex Matching Algorithm Steps*. https://cmegroupclientsite.atlassian.net/wiki/spaces/EPICSANDBOX/pages/457218521
+- CME Group. *Order Functionalities*. https://cmegroupclientsite.atlassian.net/wiki/spaces/EPICSANDBOX/pages/457414497/Order+Functionalities
+- Nasdaq. *OUCH 5.0 Specification*. https://www.nasdaqtrader.com/content/technicalsupport/specifications/TradingProducts/OUCH5.0.pdf
+- Nasdaq. *TotalView-ITCH 5.0 Specification*. https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHSpecification.pdf
+- Cboe. *Cboe Titanium U.S. Options BOE Specification*. https://www.cboe.com/document/tech-spec/content/technical-specifications/cboe-titanium-u.s.-options-boe-specification
 - Databento. *Constructing a limit order book*. https://databento.com/docs/examples/order-book/limit-order-book
 - exchange-core. https://github.com/exchange-core/exchange-core
 - Liquibook. https://github.com/enewhuis/liquibook
