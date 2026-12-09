@@ -2,8 +2,10 @@
 // apply_modify, a new price that crosses the book trades first, like a new order.
 //
 // Every expected event list below is worked by hand from these rules:
-// - an accepted modify opens with OrderModified: the order's id and side, the new price and
-//   quantity, and the request's time.
+// - a modify's quantity is the order's new total; what is open after it is that total minus what
+//   has already traded (in_flight_test.cpp covers orders that have traded).
+// - an accepted modify opens with OrderModified: the order's id and side, the new price, the
+//   quantity open after the modify, and the request's time.
 // - same price and not larger keeps the order's priority: a smaller quantity sends OrderReduced
 //   (reason Modified); the same quantity sends nothing more, so OrderModified carries last.
 // - anything else loses priority: OrderRemoved (reason Modified, old price and quantity), then the
@@ -317,6 +319,7 @@ TEST_F(ModifyBook, CancelledOrderCannotBeModified) {
 
 // After a crossing modify the order is found under its id, can be modified again and cancelled.
 // (CppTrader once lost track of an order here by using its old position after matching.)
+// A modify's quantity is the order's total: 30 have traded, so a total of 45 leaves 15 open.
 TEST_F(ModifyBook, OrderLeftByACrossingModifyCanBeModifiedAgainAndCancelled) {
     rest(OrderId{1}, Side::Buy, Price{18742}, Qty{50}, Timestamp{1ns});
     rest(OrderId{7}, Side::Sell, Price{18745}, Qty{30}, Timestamp{2ns});
@@ -324,7 +327,7 @@ TEST_F(ModifyBook, OrderLeftByACrossingModifyCanBeModifiedAgainAndCancelled) {
                                  .arrival_time = Timestamp{9ns}}),
               ModifyResult::PartiallyFilled);
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18745}, .qty = Qty{15},
+    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18745}, .qty = Qty{45},
                                  .arrival_time = Timestamp{10ns}}),
               ModifyResult::KeptPriority);
     EXPECT_EQ(book.depth_at(Side::Buy, Price{18745}), Qty{15});

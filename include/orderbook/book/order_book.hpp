@@ -113,9 +113,9 @@ private:
     // Returns the removed order.
     Order remove_front(core::Side side);
 
-    // Shrinks that front order by `by` (less than its quantity); it keeps its place.
-    // The side must not be empty. Returns the order after the cut.
-    Order reduce_front(core::Side side, core::Qty by);
+    // Part of the front order trades: cuts it by `by` (less than its quantity), adds `by` to its
+    // executed, and keeps its place. The side must not be empty. Returns the order after the cut.
+    Order partial_fill_front(core::Side side, core::Qty by);
 
     // Trades the request against the other side, best price first and oldest first within a level,
     // until it is filled or the next price is beyond its limit. Returns the quantity left.

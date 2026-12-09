@@ -98,6 +98,7 @@ inline void PrintTo(ModifyResult r, std::ostream* os) {
         case ModifyResult::LostPriority: *os << "LostPriority"; return;
         case ModifyResult::PartiallyFilled: *os << "PartiallyFilled"; return;
         case ModifyResult::Filled: *os << "Filled"; return;
+        case ModifyResult::Cancelled: *os << "Cancelled"; return;
         case ModifyResult::UnknownOrderId: *os << "UnknownOrderId"; return;
         case ModifyResult::ZeroQuantity: *os << "ZeroQuantity"; return;
     }

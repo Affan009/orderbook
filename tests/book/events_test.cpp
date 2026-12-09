@@ -664,7 +664,8 @@ TEST(EventStream, MirrorStaysExactThroughSubmits) {
 //  8. 2 to 18745: takes all 75 of id 10, rests 15       -> asks 18746: 50;
 //                                                           bids 18745: 15, 18742: 60
 //  9. 11 down to 18745: takes the 15 of id 2, rests 35  -> asks 18745: 35; bids 18742: 60
-// 10. 11 down to 18742 with 35: takes 35 of id 1        -> asks empty; bids 18742: 25
+// 10. 11 to 18742, total 35 (15 traded, 20 open):
+//     takes 20 of id 1                                  -> asks empty; bids 18742: 40
 // 11. modify of an unknown id: rejected                 -> unchanged
 // 12. modify of id 1 to zero quantity: rejected         -> unchanged
 TEST(EventStream, MirrorStaysExactThroughModifies) {

@@ -93,12 +93,15 @@ Order OrderBook::remove_front(core::Side side) {
     return remove_resting(level.front());
 }
 
-Order OrderBook::reduce_front(core::Side side, core::Qty by) {
+Order OrderBook::partial_fill_front(core::Side side, core::Qty by) {
     const bool is_buy = (side == core::Side::Buy);
-    assert(!(is_buy ? bids_.empty() : asks_.empty()) && "reduce_front needs an order on that side");
+    assert(!(is_buy ? bids_.empty() : asks_.empty()) &&
+            "partial_fill_front needs an order on that side");
 
     Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
-    return reduce_resting(level.front(), by);
+    auto order_it = level.front();
+    order_it->executed += by;
+    return reduce_resting(order_it, by);
 }
 
 ApplyAddResult OrderBook::apply_add(
@@ -123,7 +126,7 @@ ApplyAddResult OrderBook::apply_add(
         return reject(Operation::ApplyAdd, id, ApplyAddResult::DuplicateOrderId);
     }
 
-    insert_resting(Order{id, side, price, qty, arrival_time});
+    insert_resting(Order{id, side, price, qty, core::Qty{0}, arrival_time});
     send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = id, .side = side, .price = price,
                     .qty = qty, .last = true});
 
@@ -201,7 +204,7 @@ ApplyModifyResult OrderBook::apply_modify(
                           .price = removed.price, .qty = removed.qty,
                           .reason = RemoveReason::Modified, .last = false});
 
-        insert_resting(Order{id, side, new_price, new_qty, time});
+        insert_resting(Order{id, side, new_price, new_qty, removed.executed, time});
         send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = id, .side = side,
                         .price = new_price, .qty = new_qty, .last = true});
     }
@@ -269,7 +272,7 @@ ApplyReplaceResult OrderBook::apply_replace(
                       .price = removed.price, .qty = removed.qty,
                       .reason = RemoveReason::Replaced, .last = false});
 
-    insert_resting(Order{new_id, removed.side, new_price, new_qty, time});
+    insert_resting(Order{new_id, removed.side, new_price, new_qty, core::Qty{0}, time});
     send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = new_id, .side = removed.side,
                     .price = new_price, .qty = new_qty, .last = true});
 
@@ -319,6 +322,7 @@ ApplyExecuteResult OrderBook::apply_execute(
     }
 
     const Order reduced = reduce_resting(order_it, fill_qty);
+    order_it->executed += fill_qty;
     send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id, .side = reduced.side,
                       .price = reduced.price, .qty = reduced.qty, .by = fill_qty,
                       .reason = ReduceReason::Filled, .last = true});
@@ -351,6 +355,7 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
     if (remaining_qty > core::Qty{0}) {
         insert_resting(Order{.id = request.id, .side = request.side,
                              .price = request.price, .qty = remaining_qty,
+                             .executed = request.qty - remaining_qty,
                              .arrival_time = request.arrival_time});
         send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
                         .side = request.side, .price = request.price,
@@ -394,7 +399,7 @@ core::Qty OrderBook::match_orders(const OrderRequest& request) {
                               .reason = RemoveReason::Filled, .last = false});
         } else {
             // The maker keeps the rest and its place in the queue.
-            const Order reduced = reduce_front(maker_side, fill);
+            const Order reduced = partial_fill_front(maker_side, fill);
             send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
                               .side = reduced.side, .price = reduced.price,
                               .qty = reduced.qty,
@@ -424,19 +429,33 @@ ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
     const core::Qty order_qty = order_it->qty;
 
     const bool same_price = (request.price == order_it->price);
-    const bool unchanged = (same_price && request.qty == order_qty);
+    // The request gives the order's new total; what already traded counts against it.
+    const core::Qty open = (request.qty <= order_it->executed) ?
+                            core::Qty{0} : request.qty - order_it->executed;
+
+    const bool unchanged = (same_price && open == order_qty);
 
     // Every accepted modify opens with OrderModified; when nothing changes it is also the last.
     send(OrderModified{.seq = core::SeqNum{next_seq_++}, .id = request.id,
                        .side = order_side, .price = request.price,
-                       .qty = request.qty, .arrival_time = request.arrival_time,
+                       .qty = open, .arrival_time = request.arrival_time,
                        .last = unchanged});
 
     if (unchanged) return ModifyResult::Unchanged;
 
+    // All the trader wanted has already traded: the rest is cancelled.
+    if (open == core::Qty{0}) {
+        const Order removed = remove_resting(order_it);
+        send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
+                          .side = removed.side, .price = removed.price,
+                          .qty = removed.qty,
+                          .reason = RemoveReason::Modified, .last = true});
+        return ModifyResult::Cancelled;
+    }
+
     // Same price and smaller: the order keeps its priority.
-    if (same_price && request.qty < order_qty) {
-        const core::Qty by = order_qty - request.qty;
+    if (same_price && open < order_qty) {
+        const core::Qty by = order_qty - open;
         const Order reduced = reduce_resting(order_it, by);
         send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
                           .side = reduced.side, .price = reduced.price,
@@ -455,21 +474,24 @@ ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
                       .reason = RemoveReason::Modified, .last = false});
 
     const OrderRequest taker_request{.id = request.id, .side = order_side,
-                                      .price = request.price, .qty = request.qty,
+                                      .price = request.price, .qty = open,
                                       .arrival_time = request.arrival_time};
     const core::Qty remaining_qty = match_orders(taker_request);
 
     // Whatever is left rests at the new price, behind the orders already there.
     if (remaining_qty > core::Qty{0}) {
+        // Executed is the old count plus what traded just now. This equals
+        // request.qty - remaining_qty, because the total is the old executed plus open.
         insert_resting(Order{.id = request.id, .side = order_side,
                              .price = request.price, .qty = remaining_qty,
+                             .executed = removed.executed + (open - remaining_qty),
                              .arrival_time = request.arrival_time});
         send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
                         .side = order_side, .price = request.price,
                         .qty = remaining_qty, .last = true});
 
         assert(!is_crossed() && "Book must be uncrossed");
-        return (remaining_qty == request.qty) ?
+        return (remaining_qty == open) ?
                 ModifyResult::LostPriority : ModifyResult::PartiallyFilled;
     }
 
