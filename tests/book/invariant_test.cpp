@@ -167,6 +167,47 @@ TEST_F(InvariantBook, ReportsDepthThatDisagreesWithOrders) {
     EXPECT_EQ(book.check_invariants(), InvariantViolation::DepthMismatch);
 }
 
+// A negative quantity can only exist where the assert in Qty is compiled out (release).
+#ifdef NDEBUG
+TEST_F(InvariantBook, ReportsBidWithNegativeQty) {
+    OrderBookTestAccess::orders_by_id(book).at(OrderId{3})->open_qty = Qty{-5};
+    EXPECT_EQ(book.check_invariants(), InvariantViolation::NonPositiveQty);
+}
+
+TEST_F(InvariantBook, ReportsAskWithNegativeQty) {
+    OrderBookTestAccess::orders_by_id(book).at(OrderId{10})->open_qty = Qty{-5};
+    EXPECT_EQ(book.check_invariants(), InvariantViolation::NonPositiveQty);
+}
+#endif
+
+// The checker walks the two sides in two separate loops, so each rule is also broken on the asks.
+TEST_F(InvariantBook, ReportsAskWithZeroQty) {
+    OrderBookTestAccess::orders_by_id(book).at(OrderId{10})->open_qty = Qty{0};
+    EXPECT_EQ(book.check_invariants(), InvariantViolation::NonPositiveQty);
+}
+
+TEST_F(InvariantBook, ReportsAskWhosePriceDiffersFromItsLevel) {
+    OrderBookTestAccess::orders_by_id(book).at(OrderId{10})->price = Price{18746};
+    EXPECT_EQ(book.check_invariants(), InvariantViolation::WrongPrice);
+}
+
+TEST_F(InvariantBook, ReportsAskDepthThatDisagreesWithOrders) {
+    OrderBookTestAccess::orders_by_id(book).at(OrderId{10})->open_qty = Qty{100};
+    EXPECT_EQ(book.check_invariants(), InvariantViolation::DepthMismatch);
+}
+
+TEST_F(InvariantBook, ReportsQueuedAskMissingFromIndex) {
+    OrderBookTestAccess::orders_by_id(book).erase(OrderId{10});
+    EXPECT_EQ(book.check_invariants(), InvariantViolation::IndexMismatch);
+}
+
+// Here the id is in the index but leads to another order.
+TEST_F(InvariantBook, ReportsAskWhoseIndexEntryPointsAtAnotherOrder) {
+    auto& index = OrderBookTestAccess::orders_by_id(book);
+    index.at(OrderId{10}) = index.at(OrderId{2});
+    EXPECT_EQ(book.check_invariants(), InvariantViolation::IndexMismatch);
+}
+
 TEST_F(InvariantBook, ReportsQueuedOrderMissingFromIndex) {
     OrderBookTestAccess::orders_by_id(book).erase(OrderId{3});
     EXPECT_EQ(book.check_invariants(), InvariantViolation::IndexMismatch);

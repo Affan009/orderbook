@@ -26,7 +26,9 @@ enum class ApplyCancelResult : std::uint8_t { Cancelled, UnknownOrderId };
 
 // Tells the result of an order modification/reduction/replacement to the book.
 enum class ApplyModifyResult : std::uint8_t { Modified, UnknownOrderId, ZeroQuantity };
-enum class ApplyReduceResult : std::uint8_t { Reduced, Removed, UnknownOrderId, ZeroQuantity };
+enum class ApplyReduceResult : std::uint8_t {
+    Reduced, Removed, OverReduced, UnknownOrderId, ZeroQuantity
+};
 enum class ApplyReplaceResult : std::uint8_t {
     Replaced, InvalidOrderId, UnknownOrderId, DuplicateOrderId, ZeroQuantity
 };

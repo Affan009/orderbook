@@ -128,7 +128,7 @@ TEST_F(EventBook, ApplyCancelReportsTheQuantityThatLeftTheBook) {
 TEST_F(EventBook, ApplyReduceTakingTheWholeOrderSendsRemoved) {
     ASSERT_EQ(book.apply_add(OrderId{1}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns}),
               ApplyAddResult::Accepted);
-    ASSERT_EQ(book.apply_reduce(OrderId{1}, Qty{150}), ApplyReduceResult::Removed);
+    ASSERT_EQ(book.apply_reduce(OrderId{1}, Qty{150}), ApplyReduceResult::OverReduced);
 
     const std::vector<BookEvent> expected{
         OrderAdded{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
@@ -579,7 +579,7 @@ TEST(EventStream, MirrorRebuiltFromEventsMatchesTheBookAfterEveryCall) {
     ASSERT_EQ(book.apply_add(OrderId{1}, Side::Sell, Price{18747}, Qty{5}, Timestamp{9ns}),
               ApplyAddResult::DuplicateOrderId);
     check();  // rejected: depth unchanged
-    ASSERT_EQ(book.apply_reduce(OrderId{1}, Qty{500}), ApplyReduceResult::Removed);
+    ASSERT_EQ(book.apply_reduce(OrderId{1}, Qty{500}), ApplyReduceResult::OverReduced);
     check();  // takes the whole order
     ASSERT_EQ(book.apply_cancel(OrderId{10}), ApplyCancelResult::Cancelled);
     check();

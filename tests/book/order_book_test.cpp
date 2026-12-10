@@ -1,5 +1,7 @@
 #include <chrono>
 #include <sstream>
+#include <type_traits>
+#include <utility>
 
 #include <gtest/gtest.h>
 
@@ -384,7 +386,7 @@ TEST_F(BookWithQueue, ApplyReduceByWholeRemainingRemovesOrder) {
 }
 
 TEST_F(BookWithQueue, ApplyReduceByMoreThanRemainingRemovesOrderAndItsLevel) {
-    EXPECT_EQ(book.apply_reduce(OrderId{4}, Qty{500}), ApplyReduceResult::Removed);
+    EXPECT_EQ(book.apply_reduce(OrderId{4}, Qty{500}), ApplyReduceResult::OverReduced);
     EXPECT_FALSE(book.find_order(OrderId{4}).has_value());
 
     std::ostringstream out;
@@ -411,6 +413,8 @@ TEST_F(BookWithQueue, ApplyReplaceRetiresOldIdAndAddsNewIdAtBack) {
     EXPECT_EQ(book.find_order(OrderId{7}).value().open_qty, Qty{100});
     // The side comes from the old order.
     EXPECT_EQ(book.find_order(OrderId{7}).value().side, Side::Buy);
+    // The time comes from the call, not from the old order.
+    EXPECT_EQ(book.find_order(OrderId{7}).value().arrival_time, Timestamp{9ns});
     EXPECT_EQ(book.queue_ahead(OrderId{7}), Qty{250});
     EXPECT_EQ(book.queue_ahead(OrderId{2}), Qty{0});
 }
@@ -441,4 +445,30 @@ TEST_F(BookWithQueue, ApplyReplaceToZeroQtyIsRejectedAndKeepsOldOrder) {
               ApplyReplaceResult::ZeroQuantity);
     EXPECT_EQ(book.find_order(OrderId{1}).value().open_qty, Qty{100});
     EXPECT_FALSE(book.find_order(OrderId{7}).has_value());
+}
+
+// ---------- Copying and moving a book ----------
+
+// The id index points into the book's own queues, so a copy's index would point into the original.
+TEST(OrderBook, CannotBeCopied) {
+    EXPECT_FALSE(std::is_copy_constructible_v<OrderBook>);
+    EXPECT_FALSE(std::is_copy_assignable_v<OrderBook>);
+}
+
+// Moving hands the queues over whole, so the index still points at the right orders.
+TEST_F(BookWithQueue, AMovedBookStillWorks) {
+    OrderBook moved{std::move(book)};
+
+    EXPECT_EQ(moved.queue_ahead(OrderId{2}), Qty{100});
+    EXPECT_EQ(moved.apply_cancel(OrderId{1}), ApplyCancelResult::Cancelled);
+    EXPECT_EQ(moved.queue_ahead(OrderId{2}), Qty{0});
+    EXPECT_FALSE(moved.check_invariants().has_value());
+}
+
+TEST_F(BookWithQueue, ABookCanBeMoveAssigned) {
+    OrderBook other;
+    other = std::move(book);
+
+    EXPECT_EQ(other.apply_cancel(OrderId{1}), ApplyCancelResult::Cancelled);
+    EXPECT_FALSE(other.check_invariants().has_value());
 }

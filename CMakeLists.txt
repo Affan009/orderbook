@@ -13,6 +13,10 @@ if(ORDERBOOK_SANITIZE)
         -fsanitize=address,undefined
         -fno-omit-frame-pointer
         -fno-sanitize-recover=all
+        # Checks inside the standard library: indexing, front() of an empty container and so on.
+        -D_GLIBCXX_ASSERTIONS
+        # Silent number conversions, names that hide other names, old-style casts.
+        -Wconversion -Wsign-conversion -Wshadow -Wold-style-cast -Wnon-virtual-dtor
     )
     add_link_options(-fsanitize=address,undefined)
 endif()

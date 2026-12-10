@@ -9,7 +9,7 @@
 // - a modify's open quantity = new total - executed. At or below 0: the order is cancelled
 //   (OrderModified with 0 open, then OrderRemoved with reason Modified). Otherwise the open
 //   quantity is compared with what rests to keep or lose priority, as in modify_test.cpp.
-// - a total of 0 is still refused: order-entry protocols require a quantity above zero.
+// - a total of 0 is still refused: cancel_order is the way to cancel.
 
 #include <chrono>
 #include <optional>

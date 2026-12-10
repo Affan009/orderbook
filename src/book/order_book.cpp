@@ -234,7 +234,8 @@ ApplyReduceResult OrderBook::apply_reduce(core::OrderId id, core::Qty by) {
         send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id, .side = removed.side,
                           .price = removed.price, .open_qty = removed.open_qty,
                           .reason = RemoveReason::Reduced, .last = true});
-        return ApplyReduceResult::Removed;
+        return (by > removed.open_qty) ?
+                ApplyReduceResult::OverReduced : ApplyReduceResult::Removed;
     }
 
     const Order reduced = reduce_resting(order_it, by);
@@ -586,7 +587,7 @@ std::optional<InvariantViolation> OrderBook::check_invariants() const {
 
         core::Qty agg_qty{0};
         for (auto it = level.begin(); it != level.end(); ++it) {
-            if (it->open_qty == core::Qty{0}) return InvariantViolation::NonPositiveQty;
+            if (it->open_qty <= core::Qty{0}) return InvariantViolation::NonPositiveQty;
             else if (it->side != core::Side::Buy) return InvariantViolation::WrongSide;
             else if (it->price != price) return InvariantViolation::WrongPrice;
 
@@ -605,7 +606,7 @@ std::optional<InvariantViolation> OrderBook::check_invariants() const {
 
         core::Qty agg_qty{0};
         for (auto it = level.begin(); it != level.end(); ++it) {
-            if (it->open_qty == core::Qty{0}) return InvariantViolation::NonPositiveQty;
+            if (it->open_qty <= core::Qty{0}) return InvariantViolation::NonPositiveQty;
             else if (it->side != core::Side::Sell) return InvariantViolation::WrongSide;
             else if (it->price != price) return InvariantViolation::WrongPrice;
 

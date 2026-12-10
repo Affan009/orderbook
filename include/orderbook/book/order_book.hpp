@@ -44,6 +44,12 @@ public:
     OrderBook();
     explicit OrderBook(OrderBookListener& listener);
 
+    OrderBook(const OrderBook&) = delete;
+    OrderBook& operator=(const OrderBook&) = delete;
+
+    OrderBook(OrderBook&&) = default;
+    OrderBook& operator=(OrderBook&&) = default;
+
     // Trader calls: requests that may trade.
     [[nodiscard]] SubmitResult submit_order(const OrderRequest& request);
     [[nodiscard]] CancelResult cancel_order(core::OrderId id);

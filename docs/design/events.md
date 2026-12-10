@@ -45,7 +45,7 @@
 
 ## Rules
 
-* Events are sent after the change is complete, so a listener that reads the book sees the new state.
+* An event that reports a change to the book (`OrderAdded`, `OrderRemoved`, `OrderReduced`) is sent after that change is made, so a listener that reads the book sees it. `OrderAccepted`, `OrderModified` and `Trade` are sent before the changes they lead to: a listener that reads the book at a `Trade` still sees the resting order as it was before the fill.
 * A rejected call sends exactly one `OrderRejected` and the book is left unchanged.
 * A listener must not call a function that changes the book from inside a callback, because the book may be in the middle of its own operation (for example, half-way through matching against a queue). Debug builds catch it with an `assert` on `in_callback_`; queries are allowed.
 * Listener functions are `noexcept`: a listener that threw halfway through a call would leave the events sent so far disagreeing with the book (a removal reported with no matching addition).
@@ -59,7 +59,7 @@
 
 ## How the book sends events
 
-* Public operations change storage only through private helpers (`insert_resting`, `remove_resting`, `reduce_resting`, `partial_fill_resting`), which never send events. Each public operation sends only its own events after its change, so every event carries the right reason and only the final one has `last = true`.
+* Public operations change storage only through private helpers (`insert_resting`, `remove_resting`, `reduce_resting`, `partial_fill_resting`), which never send events. Each public operation sends its own events, so every event carries the right reason and only the final one has `last = true`.
 * `send` hands one event to the listener with `in_callback_` set around the call. `reject` builds an `OrderRejected`, sends it and returns the same reason, so every refusal is one line (`return reject(...)`) that cannot forget the sequence number or `last`.
 
 ## Alternatives considered

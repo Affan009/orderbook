@@ -54,7 +54,7 @@
 |---|---|
 | `best_front(side)` | a copy of the front order of that side's best level, or nothing if the side is empty |
 | `remove_front(side)` | removes that order (and its level if it empties); returns it |
-| `partial_fill_front(side, by)` | part of that order trades: cuts its open quantity by `by`, adds `by` to its `executed_qty`, and keeps its place; returns it after the cut |
+| `partial_fill_front(side, filled_qty)` | part of that order trades: cuts its open quantity by `filled_qty`, adds `filled_qty` to its `executed_qty`, and keeps its place; returns it after the cut |
 | `insert_resting(order)` | puts an order at the back of its level (used for the remainder) |
 
 * The loop only ever touches the front of the best level, so it needs no iterator into storage. When a level empties, the next `best_front` simply lands on the next level.
@@ -83,7 +83,7 @@
   * as an open quantity it would have left 7 open, on top of the 4 sold: 11 in all, which the trader never wanted.
 * The same rule read as a change: the modify moves the order by the difference between the new total and the old one. 10 → 7 is 3 fewer, so 6 open becomes 3. Both readings give the same answer every time, because the old total is the old executed plus the old open.
 * When the new total is at or below what has already traded, everything the trader wanted has traded: the rest of the order is cancelled.
-* A total of 0 is still refused (`ZeroQuantity`), not taken as a cancel: order-entry protocols require a quantity above zero, so a 0 can only be a malformed request.
+* A total of 0 is still refused (`ZeroQuantity`), not taken as a cancel. Venues differ here: Nasdaq OUCH reads a 0 as "cancel what is left". This book has `cancel_order` for that, so a 0 is treated as a mistake.
 
 ### `modify_order` step by step
 

@@ -37,6 +37,7 @@ using Price = StrongType<struct PriceTag>;
 ```
 * Templates are helpful as they prevent code repetition. For instance, `Price` and `OrderId` are the same except for the tag.
 * **NOTE**: `Qty` is a separate class, so as to accommodate for an assert that ensures quantity can never be negative.
+* **Limit**: a level's depth is the sum of its orders, and it is an `int64_t` too. So the total quantity at one price must stay below 2^63 (about 9.2 × 10^18) lot steps. The book does not check this; whoever feeds it (a file loader, an exchange gateway) refuses such sizes first.
 
 ## Side as a scoped enum
 

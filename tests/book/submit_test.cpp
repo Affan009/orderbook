@@ -71,6 +71,15 @@ TEST_F(SubmitBook, BuyIntoAnEmptyBookRests) {
     expect_sound_book();
 }
 
+// The request's arrival time is stored with the order.
+TEST_F(SubmitBook, TheRestingOrderKeepsTheRequestsArrivalTime) {
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18746},
+                                 .total_qty = Qty{120}, .arrival_time = Timestamp{2ns}}),
+              SubmitResult::Rested);
+
+    EXPECT_EQ(book.find_order(OrderId{1}).value().arrival_time, Timestamp{2ns});
+}
+
 // 18744 is below the best ask 18745: no trade, the buy rests and the ask is untouched.
 TEST_F(SubmitBook, BuyBelowTheAskRests) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{1ns});

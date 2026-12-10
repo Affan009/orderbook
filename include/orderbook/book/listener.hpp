@@ -4,7 +4,8 @@
 
 namespace orderbook::book {
 
-// Receives every change and rejection from an OrderBook, after the change is complete.
+// Receives every event and rejection from an OrderBook. Added, removed and reduced events come
+// after their change; accepted, modified and trade events come before the changes they lead to.
 // A listener must not call a state-changing book function from inside these calls.
 class OrderBookListener {
 public:
