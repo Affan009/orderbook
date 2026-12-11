@@ -3,7 +3,7 @@
 ## What matching adds
 
 * Matching is the book's second role. A trader's request may trade with orders already resting in the book; a feed's report never does (see "Changing an order" in `book.md`).
-* `submit_order(const OrderRequest&)` is the entry point for a new order. `OrderRequest` holds what a trader sends: `{ id, side, price, total_qty, arrival_time }`.
+* `submit_order(const OrderRequest&)` is the entry point for a new order. `OrderRequest` holds what a trader sends: `{ id, side, price, total_qty, arrival_time, time_in_force }`.
 * An incoming order crosses when it can trade: a buy whose price is at or above the best ask, or a sell whose price is at or below the best bid.
 * The order that arrives and trades is the taker; the resting order it trades with is the maker.
 
@@ -15,18 +15,54 @@
 * Whatever is left of the taker rests at its own limit price, not at the price where it traded.
 * A maker that is filled leaves the book. A maker that is partly filled keeps its place in the queue and its arrival time, because it only gave up part of its claim.
 
+## Time in force
+
+* `time_in_force` says how long an order may wait for a match. A request that does not set it is `GTC`, so a request written before it existed behaves as it did.
+
+| `TimeInForce` | What happens to the order |
+|---|---|
+| `GTC` (good till cancelled) | trades what it can; the rest rests until it trades or is cancelled |
+| `IOC` (immediate or cancel) | trades what it can right now; the rest is cancelled and never rests |
+| `FOK` (fill or kill) | trades all of it right now, or nothing at all |
+
+* An IOC or FOK with something left is not rejected: the request was valid, so it was accepted, and it ends with `OrderEnded`. The result is `Cancelled`, and its id is free again.
+* The end reason names the cause and `unfilled_qty` gives the amount: `NoLiquidity` when an IOC finds nothing more within its limit, `InsufficientQty` when a FOK finds too little within its limit and trades nothing.
+* Only `GTC` orders rest, so a resting `Order` has no time-in-force field (see `book.md`).
+
+### The FOK check
+
+* Before any trade, `can_fill(side, limit, needed)` asks whether the other side holds at least `needed` at prices equal to or better than `limit`. The check comes first because a trade cannot be taken back: its events have already gone out.
+* It walks the other side's levels best first, using each level's total (its depth), and stops at the first price beyond the limit. It counts down: it returns true as soon as a level covers what is still needed, and only then subtracts, so `needed` never goes below zero (a `Qty` is never negative).
+* It only reads the book, so a FOK that is killed leaves every resting order as it was.
+* Example: sells of 60 @ 18745, 30 @ 18750 and 50 @ 18760 rest in the book (sequence numbers 1 to 3). A buy of 100 @ 18750 arrives as a FOK. Within its limit there are 60 + 30 = 90; the 50 at 18760 are beyond it:
+
+| seq | Event | Details |
+|---|---|---|
+| 4 | `OrderAccepted` | buy 100 @ 18750, `FOK` |
+| 5 | `OrderEnded` | 100 unfilled, `InsufficientQty`, `last = true` |
+
+* The same order as an IOC takes the 90 and cancels the other 10:
+
+| seq | Event | Details |
+|---|---|---|
+| 4 | `OrderAccepted` | buy 100 @ 18750, `IOC` |
+| 5–8 | `Trade`, `OrderRemoved` (twice) | 60 @ 18745, then 30 @ 18750 |
+| 9 | `OrderEnded` | 10 unfilled, `NoLiquidity`, `last = true` |
+
 ## `submit_order` step by step
 
 * **Check** the request: an id of `no_order_id`, a side of `Side::None`, zero quantity and an id that is already in the book are refused. A refused request sends only `OrderRejected` and changes nothing; every check runs before anything is changed, so a request never trades and is then rejected.
-* **Accept**: `OrderAccepted` reports the whole request as it was sent.
+* **Accept**: `OrderAccepted` reports the whole request as it was sent, with its time in force.
+* **Check a FOK**: if `can_fill` says the book cannot fill it, the order ends here (`OrderEnded`, reason `InsufficientQty`) and nothing trades.
 * **Match**: `match_orders` trades the request against the other side and returns the quantity left.
-* **Rest or end**: if something is left, it is added to the book (`OrderAdded`), with what already traded as its `executed_qty`; if not, the order ends without ever resting (`OrderEnded`, reason `Filled`).
+* **Rest or end**: if something is left, an IOC's rest is cancelled (`OrderEnded`, reason `NoLiquidity`), and any other order's rest is added to the book (`OrderAdded`), with what already traded as its `executed_qty`; if nothing is left, the order ends without ever resting (`OrderEnded`, reason `Filled`).
 
 | Result | When |
 |---|---|
 | `Rested` | nothing traded; the whole order rests |
 | `PartiallyFilled` | some traded, the rest rests |
 | `Filled` | all of it traded; nothing rests |
+| `Cancelled` | an IOC with something left, or a FOK the book could not fill; what did not trade is cancelled |
 | `InvalidOrderId`, `InvalidSide`, `DuplicateOrderId`, `ZeroQuantity` | refused before any change |
 
 ## The events of a sweep
@@ -154,6 +190,10 @@
 * `modify_order` calling `submit_order` for an order that loses priority: shorter, but `submit_order` sends `OrderAccepted` and refuses an id that is in the book, so it would report a modify as a new order. Both share `match_orders` instead, and each rests or ends the order itself.
 * A modify's quantity as the new open quantity: simpler to read, but a fill on the way can make the trader trade more than they ever asked for.
 * A modify that sends the change itself ("3 fewer"): also safe against fills on the way, but sending it twice applies it twice, while a total sent twice is still the same total.
+* A FOK that trades and then undoes its trades if it falls short: no separate check, but the events of those trades have already gone out, and every maker it touched must be put back.
+* A FOK the book cannot fill answered with `OrderRejected`: one event fewer, but the request was valid, and a rejection means a bad request.
+* `can_fill` adding up every level within the limit and then comparing: simpler, but it reads every level even when the first one is enough.
+* `can_fill` taking the whole request, like `match_orders`: but it needs only the side, the limit and the quantity, and taking just those shows it reads nothing else.
 
 ## References
 

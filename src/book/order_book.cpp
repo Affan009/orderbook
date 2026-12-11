@@ -371,6 +371,7 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
             send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
                             .unfilled_qty = remaining_qty, .reason = EndReason::NoLiquidity,
                             .last = true});
+            assert(!is_crossed() && "Book must be uncrossed");
             return SubmitResult::Cancelled;
         }
 

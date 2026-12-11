@@ -22,16 +22,16 @@
 | Event | Sent when | Fields |
 |---|---|---|
 | `Trade` | two orders trade: a taker with one maker, during `submit_order` or a crossing `modify_order`; or a feed's printable execution, in `apply_execute` | `seq, trade_id, maker_id, taker_id, price, qty, aggressor, last`: `price` is the price the trade happened at, `aggressor` is the taker's side |
-| `OrderAccepted` | `submit_order` accepts a request, before any matching | `seq, id, side, price, total_qty, arrival_time, last`: the whole request as it was sent |
+| `OrderAccepted` | `submit_order` accepts a request, before any matching | `seq, id, side, price, total_qty, arrival_time, time_in_force, last`: the whole request as it was sent |
 | `OrderModified` | `modify_order` accepts a request, before any change | `seq, id, side, price, open_qty, arrival_time, last`: the new price, and the quantity open after the modify (the new total minus what traded) |
-| `OrderEnded` | an accepted order finishes without resting (today: fully filled, by a submit or a crossing modify) | `seq, id, unfilled_qty, reason, last`: `unfilled_qty` is 0 when filled |
+| `OrderEnded` | an accepted order finishes without resting: it was fully filled (by a submit or a crossing modify), or it was an IOC or FOK whose rest was cancelled | `seq, id, unfilled_qty, reason, last`: `unfilled_qty` is 0 when filled, otherwise what was cancelled |
 
 * Only `submit_order` and `modify_order` match, and only they send lifecycle events. The `apply_` calls copy a feed's report and never match; `apply_execute` sends a `Trade` because the feed reports one that already happened. The order of each call's events is described in `matching.md`.
 * `trade_id` is a `TradeId`, a strong type separate from `OrderId` and `seq`, because `seq` numbers events, not trades. The book numbers its own trades 1, 2, 3, … in the order they happen; a feed's trade keeps the venue's number.
 * A feed never says who the taker was, so `taker_id` is then `no_order_id`, and `aggressor` is the side opposite the resting order.
 
 * `RemoveReason` (`Cancelled`, `Modified`, `Reduced`, `Replaced`, `Filled`) exists so that a listener facing a client, such as an exchange gateway, can tell a cancel from a modify, instead of telling the client "your order was cancelled" after a modify.
-* `ReduceReason` (`Reduced`, `Modified`, `Filled`) does the same for an order that keeps its place, and `EndReason` (`Filled`) for an order that ends without resting.
+* `ReduceReason` (`Reduced`, `Modified`, `Filled`) does the same for an order that keeps its place, and `EndReason` (`Filled`, `NoLiquidity`, `InsufficientQty`) for an order that ends without resting: `NoLiquidity` when an IOC's rest is cancelled because nothing more could trade within its limit, `InsufficientQty` when a FOK traded nothing because the book held too little within its limit.
 * `OrderRejected` has no side or price because the rejected call's id may not be in the book at all (for example, cancelling an unknown id).
 * Its `id` is always the order the call was about, even when it is not in the book; for `apply_replace` it is the old id, because that is the order the feed asked to change.
 * Its `reason` is a `std::variant` of the nine result enums (`SubmitResult`, `CancelResult`, `ModifyResult`, `ApplyAddResult`, `ApplyCancelResult`, `ApplyModifyResult`, `ApplyReduceResult`, `ApplyReplaceResult` and `ApplyExecuteResult`), holding the exact value the rejected call returned, so no list of reasons is repeated.

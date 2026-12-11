@@ -39,7 +39,7 @@ ctest --preset <preset>
 * `docs/design/core.md`: value types.
 * `docs/design/book.md`: storage, operations, invariant checker.
 * `docs/design/events.md`: events and the listener.
-* `docs/design/matching.md`: matching rules, the matching loop, a trader's modify, executions reported by a feed, crossed books.
+* `docs/design/matching.md`: matching rules, time in force (GTC, IOC, FOK), the matching loop, a trader's modify, executions reported by a feed, crossed books.
 
 ## Project Status
 
@@ -55,7 +55,8 @@ ctest --preset <preset>
 - [x] A trader's modify that trades when it crosses
 - [x] In-flight mitigation: a modify's quantity is the order's total, so fills on the way count against it
 - [ ] Timestamps on events
-- [ ] Market, IOC and FOK orders
+- [x] Time in force: IOC and FOK orders
+- [ ] Market orders, with a price protection limit
 - [ ] Benchmarks
 
 ## Contributing
