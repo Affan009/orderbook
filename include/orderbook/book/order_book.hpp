@@ -133,6 +133,10 @@ private:
     // until it is filled or the next price is beyond its limit. Returns the quantity left.
     core::Qty match_orders(const OrderRequest& request);
 
+    // Reads only: whether the other side holds at least `needed` at prices equal to or better
+    // than `limit`, counting level totals from the best. A FOK uses it before any trade.
+    bool can_fill(core::Side side, core::Price limit, core::Qty needed) const;
+
     // Hands one event to the listener, with in_callback_ set for the duration of the call.
     template <typename Event>
     void send(const Event& event);

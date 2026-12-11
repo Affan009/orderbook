@@ -353,6 +353,17 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
                        .total_qty = request.total_qty, .arrival_time = request.arrival_time,
                        .time_in_force = request.time_in_force, .last = false});
 
+    // A FOK trades in full or not at all: if the book cannot fill it, nothing trades.
+    if (request.time_in_force == TimeInForce::FOK) {
+        if (!can_fill(request.side, request.price, request.total_qty)) {
+            send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
+                            .unfilled_qty = request.total_qty,
+                            .reason = EndReason::InsufficientQty,
+                            .last = true});
+            return SubmitResult::Cancelled;
+        }
+    }
+
     const core::Qty remaining_qty = match_orders(request);
 
     if (remaining_qty > core::Qty{0}) {
@@ -520,6 +531,23 @@ bool OrderBook::is_crossed() const {
     const auto bid = best_bid();
     const auto ask = best_ask();
     return bid.has_value() && ask.has_value() && *bid >= *ask;
+}
+
+bool OrderBook::can_fill(core::Side side, core::Price limit, core::Qty needed) const {
+    if (side == core::Side::Buy) {
+        for (const auto& [ask_price, level] : asks_) {
+            if (ask_price > limit) break;
+            if (needed <= level.depth()) return true;
+            needed -= level.depth();
+        }
+    } else {
+        for (const auto& [bid_price, level] : bids_) {
+            if (bid_price < limit) break;
+            if (needed <= level.depth()) return true;
+            needed -= level.depth();
+        }
+    }
+    return false;
 }
 
 std::optional<Order> OrderBook::find_order(core::OrderId id) const {

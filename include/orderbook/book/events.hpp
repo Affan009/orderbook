@@ -16,7 +16,7 @@ enum class RemoveReason : std::uint8_t { Cancelled, Modified, Reduced, Replaced,
 enum class ReduceReason : std::uint8_t { Reduced, Modified, Filled };
 
 // Tells the reason an order ended without ever resting in the book.
-enum class EndReason : std::uint8_t { Filled, NoLiquidity };
+enum class EndReason : std::uint8_t { Filled, NoLiquidity, InsufficientQty };
 
 // Tells which call a rejection came from (Modify: the trader's modify_order).
 enum class Operation : std::uint8_t {
