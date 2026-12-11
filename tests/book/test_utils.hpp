@@ -65,8 +65,8 @@ inline void PrintTo(const OrderAccepted& e, std::ostream* os) {
     *os << "Accepted{seq=" << e.seq.value() << " id=" << e.id.value()
         << " side=" << static_cast<int>(e.side)
         << " price=" << e.price.value() << " total=" << e.total_qty.value()
-        << " arrival_ns=" << e.arrival_time.time_since_epoch().count() << " last=" << e.last
-        << "}";
+        << " arrival_ns=" << e.arrival_time.time_since_epoch().count()
+        << " tif=" << static_cast<int>(e.time_in_force) << " last=" << e.last << "}";
 }
 inline void PrintTo(const OrderEnded& e, std::ostream* os) {
     *os << "Ended{seq=" << e.seq.value() << " id=" << e.id.value()
@@ -86,6 +86,7 @@ inline void PrintTo(SubmitResult r, std::ostream* os) {
         case SubmitResult::Rested: *os << "Rested"; return;
         case SubmitResult::PartiallyFilled: *os << "PartiallyFilled"; return;
         case SubmitResult::Filled: *os << "Filled"; return;
+        case SubmitResult::Cancelled: *os << "Cancelled"; return;
         case SubmitResult::DuplicateOrderId: *os << "DuplicateOrderId"; return;
         case SubmitResult::ZeroQuantity: *os << "ZeroQuantity"; return;
         case SubmitResult::InvalidOrderId: *os << "InvalidOrderId"; return;

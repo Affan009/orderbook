@@ -350,13 +350,20 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
 
     send(OrderAccepted{.seq = core::SeqNum{next_seq_++}, .id = request.id,
                        .side = request.side, .price = request.price,
-                       .total_qty = request.total_qty,
-                       .arrival_time = request.arrival_time, .last = false});
+                       .total_qty = request.total_qty, .arrival_time = request.arrival_time,
+                       .time_in_force = request.time_in_force, .last = false});
 
     const core::Qty remaining_qty = match_orders(request);
 
-    // Whatever is left rests at the taker's own price.
     if (remaining_qty > core::Qty{0}) {
+        if (request.time_in_force == TimeInForce::IOC) {
+            send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
+                            .unfilled_qty = remaining_qty, .reason = EndReason::NoLiquidity,
+                            .last = true});
+            return SubmitResult::Cancelled;
+        }
+
+        // Whatever is left rests at the taker's own price.
         insert_resting(Order{.id = request.id, .side = request.side,
                              .price = request.price, .open_qty = remaining_qty,
                              .executed_qty = request.total_qty - remaining_qty,

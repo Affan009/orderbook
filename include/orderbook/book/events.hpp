@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <variant>
 
+#include "orderbook/book/order.hpp"
 #include "orderbook/book/results.hpp"
 #include "orderbook/core/types.hpp"
 
@@ -15,7 +16,7 @@ enum class RemoveReason : std::uint8_t { Cancelled, Modified, Reduced, Replaced,
 enum class ReduceReason : std::uint8_t { Reduced, Modified, Filled };
 
 // Tells the reason an order ended without ever resting in the book.
-enum class EndReason : std::uint8_t { Filled };
+enum class EndReason : std::uint8_t { Filled, NoLiquidity };
 
 // Tells which call a rejection came from (Modify: the trader's modify_order).
 enum class Operation : std::uint8_t {
@@ -101,6 +102,7 @@ struct OrderAccepted {
     core::Price price;
     core::Qty total_qty;
     core::Timestamp arrival_time;
+    TimeInForce time_in_force{TimeInForce::GTC};
     bool last;
 
     bool operator==(const OrderAccepted&) const = default;

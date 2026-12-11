@@ -7,8 +7,8 @@ namespace orderbook::book {
 // Results of the trader calls: requests that may trade.
 // Tells the result of an order submission to the book.
 enum class SubmitResult : std::uint8_t {
-    Rested, PartiallyFilled, Filled, InvalidOrderId,
-    InvalidSide, DuplicateOrderId, ZeroQuantity
+    Rested, PartiallyFilled, Filled, Cancelled,
+    InvalidOrderId, InvalidSide, DuplicateOrderId, ZeroQuantity
 };
 enum class CancelResult : std::uint8_t { Cancelled, UnknownOrderId };
 // Tells the result of a trader's modify; only Unchanged and KeptPriority keep the order's place.

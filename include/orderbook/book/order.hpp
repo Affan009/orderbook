@@ -1,8 +1,14 @@
 #pragma once
 
+#include <cstdint>
+
 #include "orderbook/core/types.hpp"
 
 namespace orderbook::book {
+
+// How long an order stays. GTC rests until cancelled; IOC trades what it can and cancels the
+// rest; FOK trades in full or not at all.
+enum class TimeInForce : std::uint8_t { GTC, IOC, FOK };
 
 // A resting order in a limit order book.
 // Plain struct: each field enforces its own checks.

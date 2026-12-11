@@ -28,6 +28,7 @@ struct OrderRequest {
     core::Price price;
     core::Qty total_qty;
     core::Timestamp arrival_time;
+    TimeInForce time_in_force{TimeInForce::GTC};
 };
 
 // What a trader asks modify_order for: the order's new terms; the side stays as it rests.
