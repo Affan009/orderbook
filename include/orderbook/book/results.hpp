@@ -15,7 +15,8 @@ enum class CancelResult : std::uint8_t { Cancelled, UnknownOrderId };
 // Tells the result of a trader's modify; only Unchanged and KeptPriority keep the order's place.
 enum class ModifyResult : std::uint8_t {
     Unchanged, LostPriority, KeptPriority, PartiallyFilled,
-    Filled, Cancelled, UnknownOrderId, ZeroQuantity
+    Filled, Cancelled, UnknownOrderId, ZeroQuantity,
+    MarketWithPrice, MissingPrice
 };
 
 // Results of the apply_ calls: copies of what a feed reported; these never trade.

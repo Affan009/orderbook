@@ -35,7 +35,8 @@ struct OrderRequest {
 // What a trader asks modify_order for: the order's new terms; the side stays as it rests.
 struct ModifyRequest {
     core::OrderId id;
-    core::Price price;
+    OrderType order_type{OrderType::Limit};
+    std::optional<core::Price> price;
     core::Qty total_qty;
     core::Timestamp arrival_time;
 };

@@ -134,7 +134,7 @@
 
 ## A trader's modify
 
-* `modify_order(const ModifyRequest&)` is the trader's way to change a resting order. `ModifyRequest` holds `{ id, price, total_qty, arrival_time }`. It has no side, because an order cannot change sides.
+* `modify_order(const ModifyRequest&)` is the trader's way to change a resting order. `ModifyRequest` holds `{ id, order_type, price, total_qty, arrival_time }`. It has no side, because an order cannot change sides.
 * Its quantity is the order's new **total**, not its new open quantity. What has already traded counts against it, so new open = new total − executed.
 * Why a total: the trader's view of the order is always a little old. Between seeing the order and the modify arriving, other traders can trade against it. A total is the trader's intent ("sell 7 in all"), and it stays true however much traded in the meantime; an open quantity worked out from an old picture does not.
 * Example: a sell of 10 rests. A buyer takes 4, so 6 are open. The trader, not yet aware of the fill, sends a modify to 7:
@@ -144,16 +144,33 @@
 * When the new total is at or below what has already traded, everything the trader wanted has traded: the rest of the order is cancelled.
 * A total of 0 is still refused (`ZeroQuantity`), not taken as a cancel. Venues differ here: Nasdaq OUCH reads a 0 as "cancel what is left". This book has `cancel_order` for that, so a 0 is treated as a mistake.
 
+### A modify to a market order
+
+* A trader whose order is resting can turn it into a market order: "take what is there now", in one message instead of a cancel and a new order. A resting order is always a limit order, so this is the only change of type.
+* `order_type` and `price` follow the same rules as in `submit_order`: a market modify carries no price, a limit modify must carry one, and `MarketWithPrice` and `MissingPrice` refuse the rest.
+* It always loses priority: it has no price, and no price is never the same price as the one the order rests at. So it is never `Unchanged` or `KeptPriority`, even with a smaller quantity.
+* It leaves its queue (`OrderRemoved`, reason `Modified`), trades with no limit, and never rests again: if the other side runs out, the rest is cancelled (`OrderEnded`, reason `NoLiquidity`), and the result is `Cancelled`.
+* What has already traded still counts: a new total at or below it cancels the order without trading, as for a limit modify.
+* Example: sells of 60 @ 18745 and 30 @ 18750 rest in the book, and a buy of 100 @ 18740 (order A, sequence numbers 1 to 3). A modifies to a market buy of 70:
+
+| seq | Event | Details |
+|---|---|---|
+| 4 | `OrderModified` | A, `Market`, no price, 70 open |
+| 5 | `OrderRemoved` | A leaves 18740 with 100 open, reason `Modified` |
+| 6–7 | `Trade`, `OrderRemoved` | 60 @ 18745 |
+| 8–9 | `Trade`, `OrderReduced` | 10 @ 18750; that sell keeps its place with 20 |
+| 10 | `OrderEnded` | 0 unfilled, `Filled`, `last = true` |
+
 ### `modify_order` step by step
 
-* **Check**: an unknown id and a total of 0 are refused, with only `OrderRejected` sent.
+* **Check**: an unknown id, a total of 0, a limit modify without a price and a market modify with one are refused, with only `OrderRejected` sent.
 * **Work out** the new open quantity: new total − executed, or 0 when the total is at or below what traded.
-* **Report**: every accepted modify sends `OrderModified` first, with the new price and the new open quantity. When nothing changes it is also the last event.
+* **Report**: every accepted modify sends `OrderModified` first, with the new order type, the new price (none for a market modify) and the new open quantity. When nothing changes it is also the last event.
 * Then one of:
   * **Nothing changes** (same price, same open quantity): `OrderModified` alone, `last = true`.
   * **Cancelled** (new open is 0): `OrderRemoved` (reason `Modified`) with what was still open. It never trades, even at a price that would cross.
   * **Keeps priority** (same price, smaller open quantity): `OrderReduced` (reason `Modified`). Its place and arrival time stay.
-  * **Loses priority** (a new price or a larger open quantity): `OrderRemoved` (reason `Modified`), then the order meets the book as a taker with its new open quantity, through the same `match_orders` as `submit_order`. Whatever is left rests at the new price with the request's arrival time (`OrderAdded`), behind the orders already there; if nothing is left, the order ends (`OrderEnded`, reason `Filled`).
+  * **Loses priority** (a new price or a larger open quantity): `OrderRemoved` (reason `Modified`), then the order meets the book as a taker with its new open quantity, through the same `match_orders` as `submit_order`. Whatever is left of a limit modify rests at the new price with the request's arrival time (`OrderAdded`), behind the orders already there; what is left of a market modify is cancelled (`OrderEnded`, reason `NoLiquidity`); if nothing is left, the order ends (`OrderEnded`, reason `Filled`).
 * An order that rests again keeps its count: its `executed_qty` is the old count plus what traded during the modify.
 
 | Result | When |
@@ -163,8 +180,8 @@
 | `LostPriority` | a new price or a larger open quantity; nothing traded, the order rests at the back |
 | `PartiallyFilled` | it lost priority, crossed and traded some; the rest rests |
 | `Filled` | it lost priority, crossed and traded all of it; nothing rests |
-| `Cancelled` | the new total is at or below what already traded; the rest is cancelled |
-| `UnknownOrderId`, `ZeroQuantity` | refused before any change |
+| `Cancelled` | the new total is at or below what already traded, or a market modify found too little to trade; the rest is cancelled |
+| `UnknownOrderId`, `ZeroQuantity`, `MarketWithPrice`, `MissingPrice` | refused before any change |
 
 * Only `Unchanged` and `KeptPriority` keep the order's place in the queue.
 

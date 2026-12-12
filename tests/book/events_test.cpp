@@ -795,9 +795,9 @@ TEST(LifecycleEvents, DefaultListenerIgnoresThem) {
                                    .side = Side::Buy, .last = false});
     base.on_ended(OrderEnded{.seq = SeqNum{2}, .id = OrderId{1}, .unfilled_qty = Qty{0},
                              .reason = EndReason::Filled, .last = true});
-    base.on_modified(OrderModified{.seq = SeqNum{3}, .id = OrderId{2}, .side = Side::Sell,
-                                   .price = Price{18746}, .open_qty = Qty{50},
-                                   .arrival_time = Timestamp{2ns}, .last = true});
+    base.on_modified(OrderModified{.seq = SeqNum{3}, .id = OrderId{2}, .price = Price{18746},
+                                   .open_qty = Qty{50}, .arrival_time = Timestamp{2ns},
+                                   .side = Side::Sell, .last = true});
     SUCCEED();
 }
 

@@ -175,8 +175,9 @@ TEST_F(InFlightBook, ACrossingModifyAddsItsNewFillsToTheOldOnes) {
 
     // Setup used seq 1 (rest), 2-5 (the sell: accepted, trade 1, reduced, ended), 6 (rest).
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderModified{.seq = SeqNum{7}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                      .open_qty = Qty{60}, .arrival_time = Timestamp{9ns}, .last = false},
+        OrderModified{.seq = SeqNum{7}, .id = OrderId{1}, .price = Price{18745},
+                      .open_qty = Qty{60}, .arrival_time = Timestamp{9ns}, .side = Side::Buy,
+                      .last = false},
         OrderRemoved{.seq = SeqNum{8}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
                      .open_qty = Qty{60}, .reason = RemoveReason::Modified, .last = false},
         Trade{.seq = SeqNum{9}, .trade_id = TradeId{2}, .maker_id = OrderId{7},
@@ -207,8 +208,8 @@ TEST_F(InFlightBook, ModifyAfterAFillLeavesTheTotalMinusWhatTraded) {
               ModifyResult::KeptPriority);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderModified{.seq = SeqNum{6}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18745},
-                      .open_qty = Qty{3}, .arrival_time = Timestamp{9ns}, .last = false},
+        OrderModified{.seq = SeqNum{6}, .id = OrderId{7}, .price = Price{18745}, .open_qty = Qty{3},
+                      .arrival_time = Timestamp{9ns}, .side = Side::Sell, .last = false},
         OrderReduced{.seq = SeqNum{7}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18745},
                      .open_qty = Qty{3}, .by = Qty{3},
                      .reason = ReduceReason::Modified, .last = true}
@@ -228,8 +229,8 @@ TEST_F(InFlightBook, ModifyToTheSameTotalAfterAFillChangesNothing) {
               ModifyResult::Unchanged);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderModified{.seq = SeqNum{6}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18745},
-                      .open_qty = Qty{6}, .arrival_time = Timestamp{9ns}, .last = true}
+        OrderModified{.seq = SeqNum{6}, .id = OrderId{7}, .price = Price{18745}, .open_qty = Qty{6},
+                      .arrival_time = Timestamp{9ns}, .side = Side::Sell, .last = true}
     ));
     EXPECT_EQ(open(OrderId{7}), Qty{6});
     expect_sound_book();
@@ -247,8 +248,8 @@ TEST_F(InFlightBook, LargerTotalAfterAFillLosesPriority) {
 
     // Setup seq: 1, 2 (rests), then the buy: 3 accepted, 4 trade, 5 reduced, 6 ended.
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderModified{.seq = SeqNum{7}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18745},
-                      .open_qty = Qty{8}, .arrival_time = Timestamp{9ns}, .last = false},
+        OrderModified{.seq = SeqNum{7}, .id = OrderId{7}, .price = Price{18745}, .open_qty = Qty{8},
+                      .arrival_time = Timestamp{9ns}, .side = Side::Sell, .last = false},
         OrderRemoved{.seq = SeqNum{8}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18745},
                      .open_qty = Qty{6}, .reason = RemoveReason::Modified, .last = false},
         OrderAdded{.seq = SeqNum{9}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18745},
@@ -270,8 +271,8 @@ TEST_F(InFlightBook, TotalBelowWhatTradedCancelsTheRest) {
               ModifyResult::Cancelled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderModified{.seq = SeqNum{6}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18745},
-                      .open_qty = Qty{0}, .arrival_time = Timestamp{9ns}, .last = false},
+        OrderModified{.seq = SeqNum{6}, .id = OrderId{7}, .price = Price{18745}, .open_qty = Qty{0},
+                      .arrival_time = Timestamp{9ns}, .side = Side::Sell, .last = false},
         OrderRemoved{.seq = SeqNum{7}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18745},
                      .open_qty = Qty{6}, .reason = RemoveReason::Modified, .last = true}
     ));
@@ -290,8 +291,8 @@ TEST_F(InFlightBook, TotalEqualToWhatTradedCancelsTheRest) {
               ModifyResult::Cancelled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderModified{.seq = SeqNum{6}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18745},
-                      .open_qty = Qty{0}, .arrival_time = Timestamp{9ns}, .last = false},
+        OrderModified{.seq = SeqNum{6}, .id = OrderId{7}, .price = Price{18745}, .open_qty = Qty{0},
+                      .arrival_time = Timestamp{9ns}, .side = Side::Sell, .last = false},
         OrderRemoved{.seq = SeqNum{7}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18745},
                      .open_qty = Qty{6}, .reason = RemoveReason::Modified, .last = true}
     ));
@@ -312,8 +313,8 @@ TEST_F(InFlightBook, ACancellingModifyDoesNotTradeAtItsNewPrice) {
 
     // Setup seq: 1 (rest 7), 2-5 (the buy), 6 (rest 1).
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderModified{.seq = SeqNum{7}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18744},
-                      .open_qty = Qty{0}, .arrival_time = Timestamp{9ns}, .last = false},
+        OrderModified{.seq = SeqNum{7}, .id = OrderId{7}, .price = Price{18744}, .open_qty = Qty{0},
+                      .arrival_time = Timestamp{9ns}, .side = Side::Sell, .last = false},
         OrderRemoved{.seq = SeqNum{8}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18745},
                      .open_qty = Qty{6}, .reason = RemoveReason::Modified, .last = true}
     ));

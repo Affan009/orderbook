@@ -466,11 +466,22 @@ ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
         return reject(Operation::Modify, request.id, ModifyResult::ZeroQuantity);
     }
 
+    // The type and the price must agree: a forgotten price must never turn a limit order into a
+    // market sweep.
+    if (request.order_type == OrderType::Limit && !request.price.has_value()) {
+        return reject(Operation::Modify, request.id, ModifyResult::MissingPrice);
+    }
+    if (request.order_type == OrderType::Market && request.price.has_value()) {
+        return reject(Operation::Modify, request.id, ModifyResult::MarketWithPrice);
+    }
+
     const auto order_it = map_it->second;
     const core::Side order_side = order_it->side;
     const core::Qty old_open_qty = order_it->open_qty;
     const core::Qty executed_qty = order_it->executed_qty;
 
+    // A market modify has no price, and no price never equals the resting price, so it always
+    // loses priority.
     const bool same_price = (request.price == order_it->price);
     // The request gives the order's new total; what already traded counts against it.
     const core::Qty new_open_qty = (request.total_qty <= executed_qty) ?
@@ -480,9 +491,9 @@ ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
 
     // Every accepted modify opens with OrderModified; when nothing changes it is also the last.
     send(OrderModified{.seq = core::SeqNum{next_seq_++}, .id = request.id,
-                       .side = order_side, .price = request.price,
-                       .open_qty = new_open_qty, .arrival_time = request.arrival_time,
-                       .last = unchanged});
+                       .price = request.price, .open_qty = new_open_qty,
+                       .arrival_time = request.arrival_time, .side = order_side,
+                       .order_type = request.order_type, .last = unchanged});
 
     if (unchanged) return ModifyResult::Unchanged;
 
@@ -521,17 +532,28 @@ ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
         request.id, order_side, request.price, new_open_qty
     );
 
-    // Whatever is left rests at the new price, behind the orders already there.
+    // A market order never rests: what is left is cancelled. A limit order's rest goes to the
+    // new price, behind the orders already there.
     if (remaining_qty > core::Qty{0}) {
+        if (request.order_type == OrderType::Market) {
+            send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
+                            .unfilled_qty = remaining_qty, .reason = EndReason::NoLiquidity,
+                            .last = true});
+            assert(!is_crossed() && "Book must be uncrossed");
+
+            return ModifyResult::Cancelled;
+        }
+
         // Executed is the old count plus what traded just now. This equals
         // request.total_qty - remaining_qty, because the total is the old executed plus the
         // new open.
+        assert(request.price.has_value() && "A resting limit order has a price");
         insert_resting(Order{.id = request.id, .side = order_side,
-                             .price = request.price, .open_qty = remaining_qty,
+                             .price = *request.price, .open_qty = remaining_qty,
                              .executed_qty = executed_qty + (new_open_qty - remaining_qty),
                              .arrival_time = request.arrival_time});
         send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
-                        .side = order_side, .price = request.price,
+                        .side = order_side, .price = *request.price,
                         .open_qty = remaining_qty, .last = true});
 
         assert(!is_crossed() && "Book must be uncrossed");

@@ -82,7 +82,13 @@ inline void PrintTo(const OrderEnded& e, std::ostream* os) {
 inline void PrintTo(const OrderModified& e, std::ostream* os) {
     *os << "Modified{seq=" << e.seq.value() << " id=" << e.id.value()
         << " side=" << static_cast<int>(e.side)
-        << " price=" << e.price.value() << " open=" << e.open_qty.value()
+        << " type=" << static_cast<int>(e.order_type) << " price=";
+    if (e.price.has_value()) {
+        *os << e.price->value();
+    } else {
+        *os << "none";   // a modify to a market order carries no price
+    }
+    *os << " open=" << e.open_qty.value()
         << " arrival_ns=" << e.arrival_time.time_since_epoch().count() << " last=" << e.last
         << "}";
 }
@@ -112,6 +118,8 @@ inline void PrintTo(ModifyResult r, std::ostream* os) {
         case ModifyResult::Cancelled: *os << "Cancelled"; return;
         case ModifyResult::UnknownOrderId: *os << "UnknownOrderId"; return;
         case ModifyResult::ZeroQuantity: *os << "ZeroQuantity"; return;
+        case ModifyResult::MarketWithPrice: *os << "MarketWithPrice"; return;
+        case ModifyResult::MissingPrice: *os << "MissingPrice"; return;
     }
     *os << "ModifyResult(" << static_cast<int>(r) << ")";
 }

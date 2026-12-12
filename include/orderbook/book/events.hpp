@@ -125,10 +125,11 @@ struct OrderEnded {
 struct OrderModified {
     core::SeqNum seq;
     core::OrderId id;
-    core::Side side;
-    core::Price price;
+    std::optional<core::Price> price;
     core::Qty open_qty;   // what is open after the modify: the new total minus what traded
     core::Timestamp arrival_time;
+    core::Side side;
+    OrderType order_type{OrderType::Limit};
     bool last;
 
     bool operator==(const OrderModified&) const = default;

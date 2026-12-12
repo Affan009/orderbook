@@ -59,8 +59,9 @@ TEST_F(ModifyBook, SmallerQuantityAtTheSamePriceKeepsPriority) {
               ModifyResult::KeptPriority);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderModified{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                      .open_qty = Qty{60}, .arrival_time = Timestamp{9ns}, .last = false},
+        OrderModified{.seq = SeqNum{3}, .id = OrderId{1}, .price = Price{18742},
+                      .open_qty = Qty{60}, .arrival_time = Timestamp{9ns}, .side = Side::Buy,
+                      .last = false},
         OrderReduced{.seq = SeqNum{4}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
                      .open_qty = Qty{60}, .by = Qty{40},
                      .reason = ReduceReason::Modified, .last = true}
@@ -82,8 +83,9 @@ TEST_F(ModifyBook, SameTermsChangeNothingButStillSendOrderModified) {
               ModifyResult::Unchanged);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderModified{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                      .open_qty = Qty{100}, .arrival_time = Timestamp{9ns}, .last = true}
+        OrderModified{.seq = SeqNum{3}, .id = OrderId{1}, .price = Price{18742},
+                      .open_qty = Qty{100}, .arrival_time = Timestamp{9ns}, .side = Side::Buy,
+                      .last = true}
     ));
     EXPECT_EQ(book.queue_ahead(OrderId{1}), Qty{0});
     EXPECT_EQ(book.find_order(OrderId{1})->arrival_time, Timestamp{1ns});
@@ -103,8 +105,9 @@ TEST_F(ModifyBook, LargerQuantityAtTheSamePriceLosesPriority) {
               ModifyResult::LostPriority);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderModified{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                      .open_qty = Qty{150}, .arrival_time = Timestamp{9ns}, .last = false},
+        OrderModified{.seq = SeqNum{3}, .id = OrderId{1}, .price = Price{18742},
+                      .open_qty = Qty{150}, .arrival_time = Timestamp{9ns}, .side = Side::Buy,
+                      .last = false},
         OrderRemoved{.seq = SeqNum{4}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
                      .open_qty = Qty{100}, .reason = RemoveReason::Modified, .last = false},
         OrderAdded{.seq = SeqNum{5}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
@@ -127,8 +130,9 @@ TEST_F(ModifyBook, NewPriceThatDoesNotCrossLosesPriority) {
               ModifyResult::LostPriority);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderModified{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18743},
-                      .open_qty = Qty{60}, .arrival_time = Timestamp{9ns}, .last = false},
+        OrderModified{.seq = SeqNum{3}, .id = OrderId{1}, .price = Price{18743},
+                      .open_qty = Qty{60}, .arrival_time = Timestamp{9ns}, .side = Side::Buy,
+                      .last = false},
         OrderRemoved{.seq = SeqNum{4}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
                      .open_qty = Qty{100}, .reason = RemoveReason::Modified, .last = false},
         OrderAdded{.seq = SeqNum{5}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18743},
@@ -153,8 +157,9 @@ TEST_F(ModifyBook, CrossingModifyTradesThenRestsTheRest) {
               ModifyResult::PartiallyFilled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderModified{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                      .open_qty = Qty{50}, .arrival_time = Timestamp{9ns}, .last = false},
+        OrderModified{.seq = SeqNum{3}, .id = OrderId{1}, .price = Price{18745},
+                      .open_qty = Qty{50}, .arrival_time = Timestamp{9ns}, .side = Side::Buy,
+                      .last = false},
         OrderRemoved{.seq = SeqNum{4}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
                      .open_qty = Qty{50}, .reason = RemoveReason::Modified, .last = false},
         Trade{.seq = SeqNum{5}, .trade_id = TradeId{1}, .maker_id = OrderId{7},
@@ -183,8 +188,9 @@ TEST_F(ModifyBook, CrossingModifyCanFillTheWholeOrder) {
               ModifyResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderModified{.seq = SeqNum{3}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18742},
-                      .open_qty = Qty{50}, .arrival_time = Timestamp{9ns}, .last = false},
+        OrderModified{.seq = SeqNum{3}, .id = OrderId{7}, .price = Price{18742},
+                      .open_qty = Qty{50}, .arrival_time = Timestamp{9ns}, .side = Side::Sell,
+                      .last = false},
         OrderRemoved{.seq = SeqNum{4}, .id = OrderId{7}, .side = Side::Sell, .price = Price{18745},
                      .open_qty = Qty{50}, .reason = RemoveReason::Modified, .last = false},
         Trade{.seq = SeqNum{5}, .trade_id = TradeId{1}, .maker_id = OrderId{1},
@@ -214,8 +220,9 @@ TEST_F(ModifyBook, CrossingModifySweepsLevelsAtTheMakersPrices) {
               ModifyResult::PartiallyFilled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderModified{.seq = SeqNum{4}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18746},
-                      .open_qty = Qty{50}, .arrival_time = Timestamp{9ns}, .last = false},
+        OrderModified{.seq = SeqNum{4}, .id = OrderId{1}, .price = Price{18746},
+                      .open_qty = Qty{50}, .arrival_time = Timestamp{9ns}, .side = Side::Buy,
+                      .last = false},
         OrderRemoved{.seq = SeqNum{5}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18740},
                      .open_qty = Qty{30}, .reason = RemoveReason::Modified, .last = false},
         Trade{.seq = SeqNum{6}, .trade_id = TradeId{1}, .maker_id = OrderId{7},
