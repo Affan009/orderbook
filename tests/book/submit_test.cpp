@@ -61,8 +61,8 @@ TEST_F(SubmitBook, BuyIntoAnEmptyBookRests) {
               SubmitResult::Rested);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy,
-                      .price = Price{18742}, .total_qty = Qty{100}, .arrival_time = Timestamp{1ns},
+        OrderAccepted{.seq = SeqNum{1}, .id = OrderId{1}, .price = Price{18742},
+                      .total_qty = Qty{100}, .arrival_time = Timestamp{1ns}, .side = Side::Buy,
                       .last = false},
         OrderAdded{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
                    .open_qty = Qty{100}, .last = true}
@@ -89,8 +89,8 @@ TEST_F(SubmitBook, BuyBelowTheAskRests) {
               SubmitResult::Rested);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy,
-                      .price = Price{18744}, .total_qty = Qty{100}, .arrival_time = Timestamp{2ns},
+        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .price = Price{18744},
+                      .total_qty = Qty{100}, .arrival_time = Timestamp{2ns}, .side = Side::Buy,
                       .last = false},
         OrderAdded{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18744},
                    .open_qty = Qty{100}, .last = true}
@@ -109,8 +109,8 @@ TEST_F(SubmitBook, SellAboveTheBidRests) {
               SubmitResult::Rested);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Sell,
-                      .price = Price{18743}, .total_qty = Qty{60}, .arrival_time = Timestamp{2ns},
+        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .price = Price{18743},
+                      .total_qty = Qty{60}, .arrival_time = Timestamp{2ns}, .side = Side::Sell,
                       .last = false},
         OrderAdded{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Sell, .price = Price{18743},
                    .open_qty = Qty{60}, .last = true}
@@ -146,8 +146,8 @@ TEST_F(SubmitBook, BuyAtTheAskForTheSameQuantityFillsBoth) {
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy,
-                      .price = Price{18745}, .total_qty = Qty{75}, .arrival_time = Timestamp{2ns},
+        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .price = Price{18745},
+                      .total_qty = Qty{75}, .arrival_time = Timestamp{2ns}, .side = Side::Buy,
                       .last = false},
         Trade{.seq = SeqNum{3}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{75},
@@ -174,8 +174,8 @@ TEST_F(SubmitBook, SellAtTheBidForTheSameQuantityFillsBoth) {
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Sell,
-                      .price = Price{18742}, .total_qty = Qty{100}, .arrival_time = Timestamp{2ns},
+        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .price = Price{18742},
+                      .total_qty = Qty{100}, .arrival_time = Timestamp{2ns}, .side = Side::Sell,
                       .last = false},
         Trade{.seq = SeqNum{3}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18742}, .qty = Qty{100},
@@ -207,8 +207,8 @@ TEST_F(SubmitBook, BuyAboveTheAskTradesAtTheAskPrice) {
                 Contains(VariantWith<Trade>(Field("price", &Trade::price, Price{18745}))));
     // And the whole sequence:
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy,
-                      .price = Price{18748}, .total_qty = Qty{75}, .arrival_time = Timestamp{2ns},
+        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .price = Price{18748},
+                      .total_qty = Qty{75}, .arrival_time = Timestamp{2ns}, .side = Side::Buy,
                       .last = false},
         Trade{.seq = SeqNum{3}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{75},
@@ -234,8 +234,8 @@ TEST_F(SubmitBook, SellBelowTheBidTradesAtTheBidPrice) {
     EXPECT_THAT(recorder.events,
                 Contains(VariantWith<Trade>(Field("price", &Trade::price, Price{18742}))));
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Sell,
-                      .price = Price{18739}, .total_qty = Qty{100}, .arrival_time = Timestamp{2ns},
+        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .price = Price{18739},
+                      .total_qty = Qty{100}, .arrival_time = Timestamp{2ns}, .side = Side::Sell,
                       .last = false},
         Trade{.seq = SeqNum{3}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18742}, .qty = Qty{100},
@@ -264,8 +264,8 @@ TEST_F(SubmitBook, SmallerBuyReducesTheFrontAskAndItKeepsItsPlace) {
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Buy,
-                      .price = Price{18745}, .total_qty = Qty{30}, .arrival_time = Timestamp{3ns},
+        OrderAccepted{.seq = SeqNum{3}, .id = OrderId{1}, .price = Price{18745},
+                      .total_qty = Qty{30}, .arrival_time = Timestamp{3ns}, .side = Side::Buy,
                       .last = false},
         Trade{.seq = SeqNum{4}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{30},
@@ -294,8 +294,8 @@ TEST_F(SubmitBook, SmallerSellReducesTheFrontBidAndItKeepsItsPlace) {
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Sell,
-                      .price = Price{18742}, .total_qty = Qty{30}, .arrival_time = Timestamp{3ns},
+        OrderAccepted{.seq = SeqNum{3}, .id = OrderId{1}, .price = Price{18742},
+                      .total_qty = Qty{30}, .arrival_time = Timestamp{3ns}, .side = Side::Sell,
                       .last = false},
         Trade{.seq = SeqNum{4}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18742}, .qty = Qty{30},
@@ -324,8 +324,8 @@ TEST_F(SubmitBook, LargerBuyTakesTheAskAndRestsTheRemainder) {
               SubmitResult::PartiallyFilled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy,
-                      .price = Price{18746}, .total_qty = Qty{120}, .arrival_time = Timestamp{2ns},
+        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .price = Price{18746},
+                      .total_qty = Qty{120}, .arrival_time = Timestamp{2ns}, .side = Side::Buy,
                       .last = false},
         Trade{.seq = SeqNum{3}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{75},
@@ -353,8 +353,8 @@ TEST_F(SubmitBook, LargerSellTakesTheBidAndRestsTheRemainder) {
               SubmitResult::PartiallyFilled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Sell,
-                      .price = Price{18741}, .total_qty = Qty{130}, .arrival_time = Timestamp{2ns},
+        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .price = Price{18741},
+                      .total_qty = Qty{130}, .arrival_time = Timestamp{2ns}, .side = Side::Sell,
                       .last = false},
         Trade{.seq = SeqNum{3}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18742}, .qty = Qty{100},
@@ -386,8 +386,8 @@ TEST_F(SubmitBook, BuyTradesWithTheLowestAskFirst) {
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{3}, .id = OrderId{1}, .side = Side::Buy,
-                      .price = Price{18746}, .total_qty = Qty{50}, .arrival_time = Timestamp{3ns},
+        OrderAccepted{.seq = SeqNum{3}, .id = OrderId{1}, .price = Price{18746},
+                      .total_qty = Qty{50}, .arrival_time = Timestamp{3ns}, .side = Side::Buy,
                       .last = false},
         Trade{.seq = SeqNum{4}, .trade_id = TradeId{1}, .maker_id = OrderId{11},
               .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{50},

@@ -64,7 +64,13 @@ inline void PrintTo(const Trade& e, std::ostream* os) {
 inline void PrintTo(const OrderAccepted& e, std::ostream* os) {
     *os << "Accepted{seq=" << e.seq.value() << " id=" << e.id.value()
         << " side=" << static_cast<int>(e.side)
-        << " price=" << e.price.value() << " total=" << e.total_qty.value()
+        << " type=" << static_cast<int>(e.order_type) << " price=";
+    if (e.price.has_value()) {
+        *os << e.price->value();
+    } else {
+        *os << "none";   // a market order carries no price
+    }
+    *os << " total=" << e.total_qty.value()
         << " arrival_ns=" << e.arrival_time.time_since_epoch().count()
         << " tif=" << static_cast<int>(e.time_in_force) << " last=" << e.last << "}";
 }
@@ -91,6 +97,8 @@ inline void PrintTo(SubmitResult r, std::ostream* os) {
         case SubmitResult::ZeroQuantity: *os << "ZeroQuantity"; return;
         case SubmitResult::InvalidOrderId: *os << "InvalidOrderId"; return;
         case SubmitResult::InvalidSide: *os << "InvalidSide"; return;
+        case SubmitResult::MarketWithPrice: *os << "MarketWithPrice"; return;
+        case SubmitResult::MissingPrice: *os << "MissingPrice"; return;
     }
     *os << "SubmitResult(" << static_cast<int>(r) << ")";
 }

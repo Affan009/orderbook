@@ -790,9 +790,9 @@ static_assert(std::is_trivially_copyable_v<OrderModified>,
 TEST(LifecycleEvents, DefaultListenerIgnoresThem) {
     NullListener listener;
     OrderBookListener& base = listener;
-    base.on_accepted(OrderAccepted{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy,
-                                   .price = Price{18745}, .total_qty = Qty{75},
-                                   .arrival_time = Timestamp{1ns}, .last = false});
+    base.on_accepted(OrderAccepted{.seq = SeqNum{1}, .id = OrderId{1}, .price = Price{18745},
+                                   .total_qty = Qty{75}, .arrival_time = Timestamp{1ns},
+                                   .side = Side::Buy, .last = false});
     base.on_ended(OrderEnded{.seq = SeqNum{2}, .id = OrderId{1}, .unfilled_qty = Qty{0},
                              .reason = EndReason::Filled, .last = true});
     base.on_modified(OrderModified{.seq = SeqNum{3}, .id = OrderId{2}, .side = Side::Sell,

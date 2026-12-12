@@ -58,8 +58,8 @@ TEST_F(FokBook, BuyIsKilledWhenTheLimitLeavesTooLittle) {
               SubmitResult::Cancelled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{4}, .id = OrderId{1}, .side = Side::Buy,
-                      .price = Price{18750}, .total_qty = Qty{100}, .arrival_time = Timestamp{4ns},
+        OrderAccepted{.seq = SeqNum{4}, .id = OrderId{1}, .price = Price{18750},
+                      .total_qty = Qty{100}, .arrival_time = Timestamp{4ns}, .side = Side::Buy,
                       .time_in_force = TimeInForce::FOK, .last = false},
         OrderEnded{.seq = SeqNum{5}, .id = OrderId{1}, .unfilled_qty = Qty{100},
                    .reason = EndReason::InsufficientQty, .last = true}
@@ -84,8 +84,8 @@ TEST_F(FokBook, SellIsKilledWhenOneShort) {
               SubmitResult::Cancelled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{4}, .id = OrderId{1}, .side = Side::Sell,
-                      .price = Price{18740}, .total_qty = Qty{71}, .arrival_time = Timestamp{4ns},
+        OrderAccepted{.seq = SeqNum{4}, .id = OrderId{1}, .price = Price{18740},
+                      .total_qty = Qty{71}, .arrival_time = Timestamp{4ns}, .side = Side::Sell,
                       .time_in_force = TimeInForce::FOK, .last = false},
         OrderEnded{.seq = SeqNum{5}, .id = OrderId{1}, .unfilled_qty = Qty{71},
                    .reason = EndReason::InsufficientQty, .last = true}
@@ -105,8 +105,8 @@ TEST_F(FokBook, IntoAnEmptyBookIsKilled) {
               SubmitResult::Cancelled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy,
-                      .price = Price{18745}, .total_qty = Qty{100}, .arrival_time = Timestamp{1ns},
+        OrderAccepted{.seq = SeqNum{1}, .id = OrderId{1}, .price = Price{18745},
+                      .total_qty = Qty{100}, .arrival_time = Timestamp{1ns}, .side = Side::Buy,
                       .time_in_force = TimeInForce::FOK, .last = false},
         OrderEnded{.seq = SeqNum{2}, .id = OrderId{1}, .unfilled_qty = Qty{100},
                    .reason = EndReason::InsufficientQty, .last = true}
@@ -127,8 +127,8 @@ TEST_F(FokBook, BuyFillsWhenTheLevelsHoldExactlyEnough) {
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{4}, .id = OrderId{1}, .side = Side::Buy,
-                      .price = Price{18750}, .total_qty = Qty{90}, .arrival_time = Timestamp{4ns},
+        OrderAccepted{.seq = SeqNum{4}, .id = OrderId{1}, .price = Price{18750},
+                      .total_qty = Qty{90}, .arrival_time = Timestamp{4ns}, .side = Side::Buy,
                       .time_in_force = TimeInForce::FOK, .last = false},
         Trade{.seq = SeqNum{5}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{60},
@@ -159,8 +159,8 @@ TEST_F(FokBook, SellFillsFromPartOfALevel) {
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Sell,
-                      .price = Price{18740}, .total_qty = Qty{25}, .arrival_time = Timestamp{2ns},
+        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .price = Price{18740},
+                      .total_qty = Qty{25}, .arrival_time = Timestamp{2ns}, .side = Side::Sell,
                       .time_in_force = TimeInForce::FOK, .last = false},
         Trade{.seq = SeqNum{3}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18742}, .qty = Qty{25},

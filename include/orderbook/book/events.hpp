@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <variant>
 
 #include "orderbook/book/order.hpp"
@@ -98,10 +99,11 @@ struct Trade {
 struct OrderAccepted {
     core::SeqNum seq;
     core::OrderId id;
-    core::Side side;
-    core::Price price;
+    std::optional<core::Price> price;
     core::Qty total_qty;
     core::Timestamp arrival_time;
+    core::Side side;
+    OrderType order_type{OrderType::Limit};
     TimeInForce time_in_force{TimeInForce::GTC};
     bool last;
 

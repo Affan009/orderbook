@@ -10,6 +10,8 @@ namespace orderbook::book {
 // rest; FOK trades in full or not at all.
 enum class TimeInForce : std::uint8_t { GTC, IOC, FOK };
 
+enum class OrderType : std::uint8_t { Limit, Market };
+
 // A resting order in a limit order book.
 // Plain struct: each field enforces its own checks.
 struct Order {

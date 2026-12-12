@@ -46,8 +46,8 @@ TEST_F(IocBook, BuyTradesWhatIsThereAndTheRestIsCancelled) {
               SubmitResult::Cancelled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy,
-                      .price = Price{18745}, .total_qty = Qty{100}, .arrival_time = Timestamp{2ns},
+        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .price = Price{18745},
+                      .total_qty = Qty{100}, .arrival_time = Timestamp{2ns}, .side = Side::Buy,
                       .time_in_force = TimeInForce::IOC, .last = false},
         Trade{.seq = SeqNum{3}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{60},
@@ -76,8 +76,8 @@ TEST_F(IocBook, SellStopsAtItsLimitAndTheRestIsCancelled) {
               SubmitResult::Cancelled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{4}, .id = OrderId{1}, .side = Side::Sell,
-                      .price = Price{18740}, .total_qty = Qty{100}, .arrival_time = Timestamp{4ns},
+        OrderAccepted{.seq = SeqNum{4}, .id = OrderId{1}, .price = Price{18740},
+                      .total_qty = Qty{100}, .arrival_time = Timestamp{4ns}, .side = Side::Sell,
                       .time_in_force = TimeInForce::IOC, .last = false},
         Trade{.seq = SeqNum{5}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18742}, .qty = Qty{40},
@@ -111,8 +111,8 @@ TEST_F(IocBook, IntoAnEmptyBookIsCancelledWhole) {
               SubmitResult::Cancelled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy,
-                      .price = Price{18745}, .total_qty = Qty{100}, .arrival_time = Timestamp{1ns},
+        OrderAccepted{.seq = SeqNum{1}, .id = OrderId{1}, .price = Price{18745},
+                      .total_qty = Qty{100}, .arrival_time = Timestamp{1ns}, .side = Side::Buy,
                       .time_in_force = TimeInForce::IOC, .last = false},
         OrderEnded{.seq = SeqNum{2}, .id = OrderId{1}, .unfilled_qty = Qty{100},
                    .reason = EndReason::NoLiquidity, .last = true}
@@ -132,8 +132,8 @@ TEST_F(IocBook, BuyBelowTheAskIsCancelledWhole) {
               SubmitResult::Cancelled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy,
-                      .price = Price{18744}, .total_qty = Qty{100}, .arrival_time = Timestamp{2ns},
+        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .price = Price{18744},
+                      .total_qty = Qty{100}, .arrival_time = Timestamp{2ns}, .side = Side::Buy,
                       .time_in_force = TimeInForce::IOC, .last = false},
         OrderEnded{.seq = SeqNum{3}, .id = OrderId{1}, .unfilled_qty = Qty{100},
                    .reason = EndReason::NoLiquidity, .last = true}
@@ -155,8 +155,8 @@ TEST_F(IocBook, AFullFillEndsAsFilled) {
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy,
-                      .price = Price{18745}, .total_qty = Qty{100}, .arrival_time = Timestamp{2ns},
+        OrderAccepted{.seq = SeqNum{2}, .id = OrderId{1}, .price = Price{18745},
+                      .total_qty = Qty{100}, .arrival_time = Timestamp{2ns}, .side = Side::Buy,
                       .time_in_force = TimeInForce::IOC, .last = false},
         Trade{.seq = SeqNum{3}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{100},
@@ -193,8 +193,8 @@ TEST_F(IocBook, ARequestWithoutATimeInForceIsGtcAndRests) {
               SubmitResult::Rested);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{1}, .id = OrderId{1}, .side = Side::Buy,
-                      .price = Price{18745}, .total_qty = Qty{100}, .arrival_time = Timestamp{1ns},
+        OrderAccepted{.seq = SeqNum{1}, .id = OrderId{1}, .price = Price{18745},
+                      .total_qty = Qty{100}, .arrival_time = Timestamp{1ns}, .side = Side::Buy,
                       .time_in_force = TimeInForce::GTC, .last = false},
         OrderAdded{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
                    .open_qty = Qty{100}, .last = true}

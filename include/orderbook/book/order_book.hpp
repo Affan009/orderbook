@@ -25,7 +25,8 @@ enum class InvariantViolation : std::uint8_t {
 struct OrderRequest {
     core::OrderId id;
     core::Side side;
-    core::Price price;
+    OrderType order_type{OrderType::Limit};
+    std::optional<core::Price> price;
     core::Qty total_qty;
     core::Timestamp arrival_time;
     TimeInForce time_in_force{TimeInForce::GTC};
@@ -129,13 +130,19 @@ private:
     // keeps its place. The side must not be empty. Returns the order after the cut.
     Order partial_fill_front(core::Side side, core::Qty filled_qty);
 
-    // Trades the request against the other side, best price first and oldest first within a level,
-    // until it is filled or the next price is beyond its limit. Returns the quantity left.
-    core::Qty match_orders(const OrderRequest& request);
+    // Trades `qty` for order `id` against the other side, best price first and oldest first within a
+    // level, until it is filled or the next price is beyond `limit` (no limit: until the side is
+    // empty). Returns the quantity left.
+    core::Qty match_orders(
+        core::OrderId id,
+        core::Side side,
+        std::optional<core::Price> limit,
+        core::Qty qty
+    );
 
     // Reads only: whether the other side holds at least `needed` at prices equal to or better
     // than `limit`, counting level totals from the best. A FOK uses it before any trade.
-    bool can_fill(core::Side side, core::Price limit, core::Qty needed) const;
+    bool can_fill(core::Side side, std::optional<core::Price> limit, core::Qty needed) const;
 
     // Hands one event to the listener, with in_callback_ set for the duration of the call.
     template <typename Event>

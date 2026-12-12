@@ -347,10 +347,17 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
     if (orders_by_id_.contains(request.id)) {
         return reject(Operation::Submit, request.id, SubmitResult::DuplicateOrderId);
     }
+    if (request.order_type == OrderType::Limit && !request.price.has_value()) {
+        return reject(Operation::Submit, request.id, SubmitResult::MissingPrice);
+    }
+    if (request.order_type == OrderType::Market && request.price.has_value()) {
+        return reject(Operation::Submit, request.id, SubmitResult::MarketWithPrice);
+    }
 
     send(OrderAccepted{.seq = core::SeqNum{next_seq_++}, .id = request.id,
-                       .side = request.side, .price = request.price,
-                       .total_qty = request.total_qty, .arrival_time = request.arrival_time,
+                       .price = request.price, .total_qty = request.total_qty,
+                       .arrival_time = request.arrival_time, .side = request.side,
+                       .order_type = request.order_type,
                        .time_in_force = request.time_in_force, .last = false});
 
     // A FOK trades in full or not at all: if the book cannot fill it, nothing trades.
@@ -364,10 +371,12 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
         }
     }
 
-    const core::Qty remaining_qty = match_orders(request);
+    const core::Qty remaining_qty = match_orders(
+        request.id, request.side, request.price, request.total_qty
+    );
 
     if (remaining_qty > core::Qty{0}) {
-        if (request.time_in_force == TimeInForce::IOC) {
+        if (request.time_in_force == TimeInForce::IOC || request.order_type == OrderType::Market) {
             send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
                             .unfilled_qty = remaining_qty, .reason = EndReason::NoLiquidity,
                             .last = true});
@@ -376,12 +385,13 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
         }
 
         // Whatever is left rests at the taker's own price.
+        assert(request.price.has_value() && "A resting limit order has a price");
         insert_resting(Order{.id = request.id, .side = request.side,
-                             .price = request.price, .open_qty = remaining_qty,
+                             .price = *request.price, .open_qty = remaining_qty,
                              .executed_qty = request.total_qty - remaining_qty,
                              .arrival_time = request.arrival_time});
         send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
-                        .side = request.side, .price = request.price,
+                        .side = request.side, .price = *request.price,
                         .open_qty = remaining_qty, .last = true});
 
         assert(!is_crossed() && "Book must be uncrossed");
@@ -395,23 +405,28 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
     return SubmitResult::Filled;
 }
 
-core::Qty OrderBook::match_orders(const OrderRequest& request) {
-    const bool is_buy = (request.side == core::Side::Buy);
+core::Qty OrderBook::match_orders(
+        core::OrderId id,
+        core::Side side,
+        std::optional<core::Price> limit,
+        core::Qty qty
+) {
+    const bool is_buy = (side == core::Side::Buy);
     const core::Side maker_side = is_buy ? core::Side::Sell : core::Side::Buy;
-    core::Qty remaining_qty = request.total_qty;
+    core::Qty remaining_qty = qty;
 
     while (remaining_qty > core::Qty{0}) {
         const auto maker = best_front(maker_side);
         if (!maker.has_value()) break;  // the other side is empty
         // The next price is beyond the taker's limit.
-        if (is_buy ? request.price < maker->price : request.price > maker->price) break;
+        if (limit.has_value() && (is_buy ? *limit < maker->price : *limit > maker->price)) break;
 
         const core::Qty fill = std::min(remaining_qty, maker->open_qty);
 
         send(Trade{.seq = core::SeqNum{next_seq_++}, .trade_id = core::TradeId{next_trade_++},
-                   .maker_id = maker->id, .taker_id = request.id,
+                   .maker_id = maker->id, .taker_id = id,
                    .price = maker->price, .qty = fill,
-                   .aggressor = request.side, .last = false});
+                   .aggressor = side, .last = false});
 
         if (fill == maker->open_qty) {
             // The maker is used up.
@@ -498,10 +513,9 @@ ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
                       .reason = RemoveReason::Modified, .last = false});
 
     // Only what is open meets the book, so that is the taker's whole quantity.
-    const OrderRequest taker_request{.id = request.id, .side = order_side,
-                                      .price = request.price, .total_qty = new_open_qty,
-                                      .arrival_time = request.arrival_time};
-    const core::Qty remaining_qty = match_orders(taker_request);
+    const core::Qty remaining_qty = match_orders(
+        request.id, order_side, request.price, new_open_qty
+    );
 
     // Whatever is left rests at the new price, behind the orders already there.
     if (remaining_qty > core::Qty{0}) {
@@ -534,16 +548,16 @@ bool OrderBook::is_crossed() const {
     return bid.has_value() && ask.has_value() && *bid >= *ask;
 }
 
-bool OrderBook::can_fill(core::Side side, core::Price limit, core::Qty needed) const {
+bool OrderBook::can_fill(core::Side side, std::optional<core::Price> limit, core::Qty needed) const {
     if (side == core::Side::Buy) {
         for (const auto& [ask_price, level] : asks_) {
-            if (ask_price > limit) break;
+            if (limit.has_value() && ask_price > *limit) break;
             if (needed <= level.depth()) return true;
             needed -= level.depth();
         }
     } else {
         for (const auto& [bid_price, level] : bids_) {
-            if (bid_price < limit) break;
+            if (limit.has_value() && bid_price < *limit) break;
             if (needed <= level.depth()) return true;
             needed -= level.depth();
         }

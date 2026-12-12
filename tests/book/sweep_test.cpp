@@ -60,8 +60,8 @@ TEST_F(SweepBook, BuyWalksTheQueueAndReducesTheLastMaker) {
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{3}, .id = OrderId{3}, .side = Side::Buy,
-                      .price = Price{10006}, .total_qty = Qty{120}, .arrival_time = Timestamp{3ns},
+        OrderAccepted{.seq = SeqNum{3}, .id = OrderId{3}, .price = Price{10006},
+                      .total_qty = Qty{120}, .arrival_time = Timestamp{3ns}, .side = Side::Buy,
                       .last = false},
         Trade{.seq = SeqNum{4}, .trade_id = TradeId{1}, .maker_id = OrderId{1},
               .taker_id = OrderId{3}, .price = Price{10005}, .qty = Qty{100},
@@ -95,8 +95,8 @@ TEST_F(SweepBook, SellWalksTheQueueAndReducesTheLastMaker) {
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{3}, .id = OrderId{3}, .side = Side::Sell,
-                      .price = Price{9994}, .total_qty = Qty{120}, .arrival_time = Timestamp{3ns},
+        OrderAccepted{.seq = SeqNum{3}, .id = OrderId{3}, .price = Price{9994},
+                      .total_qty = Qty{120}, .arrival_time = Timestamp{3ns}, .side = Side::Sell,
                       .last = false},
         Trade{.seq = SeqNum{4}, .trade_id = TradeId{1}, .maker_id = OrderId{1},
               .taker_id = OrderId{3}, .price = Price{9995}, .qty = Qty{100},
@@ -136,8 +136,8 @@ TEST_F(SweepBook, CmeFifoExampleOneSellIntoSixBuys) {
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{7}, .id = OrderId{7}, .side = Side::Sell,
-                      .price = Price{10000}, .total_qty = Qty{50}, .arrival_time = Timestamp{7ns},
+        OrderAccepted{.seq = SeqNum{7}, .id = OrderId{7}, .price = Price{10000},
+                      .total_qty = Qty{50}, .arrival_time = Timestamp{7ns}, .side = Side::Sell,
                       .last = false},
         Trade{.seq = SeqNum{8}, .trade_id = TradeId{1}, .maker_id = OrderId{1},
               .taker_id = OrderId{7}, .price = Price{10000}, .qty = Qty{5},
@@ -203,8 +203,8 @@ TEST_F(SweepBook, BuyLargerThanTheWholeSideTakesEveryLevelAndRestsTheRemainder) 
               SubmitResult::PartiallyFilled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{3}, .id = OrderId{3}, .side = Side::Buy,
-                      .price = Price{10010}, .total_qty = Qty{50}, .arrival_time = Timestamp{3ns},
+        OrderAccepted{.seq = SeqNum{3}, .id = OrderId{3}, .price = Price{10010},
+                      .total_qty = Qty{50}, .arrival_time = Timestamp{3ns}, .side = Side::Buy,
                       .last = false},
         Trade{.seq = SeqNum{4}, .trade_id = TradeId{1}, .maker_id = OrderId{1},
               .taker_id = OrderId{3}, .price = Price{10005}, .qty = Qty{10},
@@ -236,8 +236,8 @@ TEST_F(SweepBook, SellLargerThanTheWholeSideTakesEveryLevelAndRestsTheRemainder)
               SubmitResult::PartiallyFilled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{3}, .id = OrderId{3}, .side = Side::Sell,
-                      .price = Price{9990}, .total_qty = Qty{50}, .arrival_time = Timestamp{3ns},
+        OrderAccepted{.seq = SeqNum{3}, .id = OrderId{3}, .price = Price{9990},
+                      .total_qty = Qty{50}, .arrival_time = Timestamp{3ns}, .side = Side::Sell,
                       .last = false},
         Trade{.seq = SeqNum{4}, .trade_id = TradeId{1}, .maker_id = OrderId{1},
               .taker_id = OrderId{3}, .price = Price{9995}, .qty = Qty{10},
@@ -271,8 +271,8 @@ TEST_F(SweepBook, BuySweepsThreeLevelsAndReducesTheLastMaker) {
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{4}, .id = OrderId{4}, .side = Side::Buy,
-                      .price = Price{10007}, .total_qty = Qty{40}, .arrival_time = Timestamp{4ns},
+        OrderAccepted{.seq = SeqNum{4}, .id = OrderId{4}, .price = Price{10007},
+                      .total_qty = Qty{40}, .arrival_time = Timestamp{4ns}, .side = Side::Buy,
                       .last = false},
         Trade{.seq = SeqNum{5}, .trade_id = TradeId{1}, .maker_id = OrderId{1},
               .taker_id = OrderId{4}, .price = Price{10005}, .qty = Qty{10},
@@ -312,8 +312,8 @@ TEST_F(SweepBook, SellSweepsThreeLevelsAndReducesTheLastMaker) {
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
-        OrderAccepted{.seq = SeqNum{4}, .id = OrderId{4}, .side = Side::Sell,
-                      .price = Price{9993}, .total_qty = Qty{40}, .arrival_time = Timestamp{4ns},
+        OrderAccepted{.seq = SeqNum{4}, .id = OrderId{4}, .price = Price{9993},
+                      .total_qty = Qty{40}, .arrival_time = Timestamp{4ns}, .side = Side::Sell,
                       .last = false},
         Trade{.seq = SeqNum{5}, .trade_id = TradeId{1}, .maker_id = OrderId{1},
               .taker_id = OrderId{4}, .price = Price{9995}, .qty = Qty{10},

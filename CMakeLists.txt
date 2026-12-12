@@ -69,6 +69,7 @@ add_executable(orderbook_book_tests
     tests/book/sweep_test.cpp
     tests/book/ioc_test.cpp
     tests/book/fok_test.cpp
+    tests/book/market_test.cpp
     tests/book/execute_test.cpp
     tests/book/modify_test.cpp
     tests/book/in_flight_test.cpp
