@@ -3,7 +3,7 @@
 ## What matching adds
 
 * Matching is the book's second role. A trader's request may trade with orders already resting in the book; a feed's report never does (see "Changing an order" in `book.md`).
-* `submit_order(const OrderRequest&)` is the entry point for a new order. `OrderRequest` holds what a trader sends: `{ id, side, price, total_qty, arrival_time, time_in_force }`.
+* `submit_order(const OrderRequest&)` is the entry point for a new order. `OrderRequest` holds what a trader sends: `{ id, side, order_type, price, total_qty, arrival_time, time_in_force }`.
 * An incoming order crosses when it can trade: a buy whose price is at or above the best ask, or a sell whose price is at or below the best bid.
 * The order that arrives and trades is the taker; the resting order it trades with is the maker.
 
@@ -14,6 +14,29 @@
 * The taker never trades beyond its own limit. Once the next maker's price is worse than the limit, matching stops.
 * Whatever is left of the taker rests at its own limit price, not at the price where it traded.
 * A maker that is filled leaves the book. A maker that is partly filled keeps its place in the queue and its arrival time, because it only gave up part of its claim.
+
+## Order type
+
+* `order_type` says what the price means. A request that does not set it is `Limit`, so a request written before it existed behaves as it did.
+
+| `OrderType` | Price | What happens to the order |
+|---|---|---|
+| `Limit` | required | trades at its price or better; what is left follows its time in force |
+| `Market` | none | trades at whatever the other side offers, best price first, until it is filled or the side is empty; it never rests |
+
+* `price` is a `std::optional<Price>`: a limit order must carry one and a market order must not. A limit order without a price is refused (`MissingPrice`), and so is a market order with one (`MarketWithPrice`). The type is a field of its own, so a forgotten price is refused instead of turning a limit order into a market sweep.
+* No price value stands for "no price": 0 is a real price for some instruments, such as spreads, so an empty optional is the only way to say "none".
+* A market order never rests, whatever its time in force: what is left is cancelled (`OrderEnded`, reason `NoLiquidity`), and the result is `Cancelled`. A market `FOK` trades only if the whole other side holds enough, at any price.
+* `match_orders` and `can_fill` take their limit as a `std::optional<Price>`, so the request's price is passed on as it is: no price means no limit.
+* Example: sells of 60 @ 18745, 30 @ 18750 and 50 @ 18760 rest in the book (sequence numbers 1 to 3). A market buy of 100 arrives, `GTC`. It takes the first two levels and 10 of the 50 at 18760, which keep their place with 40 left:
+
+| seq | Event | Details |
+|---|---|---|
+| 4 | `OrderAccepted` | buy 100, `Market`, no price, `GTC` |
+| 5–8 | `Trade`, `OrderRemoved` (twice) | 60 @ 18745, then 30 @ 18750 |
+| 9 | `Trade` | 10 @ 18760 |
+| 10 | `OrderReduced` | the maker at 18760, 40 left |
+| 11 | `OrderEnded` | 0 unfilled, `Filled`, `last = true` |
 
 ## Time in force
 
@@ -26,8 +49,8 @@
 | `FOK` (fill or kill) | trades all of it right now, or nothing at all |
 
 * An IOC or FOK with something left is not rejected: the request was valid, so it was accepted, and it ends with `OrderEnded`. The result is `Cancelled`, and its id is free again.
-* The end reason names the cause and `unfilled_qty` gives the amount: `NoLiquidity` when an IOC finds nothing more within its limit, `InsufficientQty` when a FOK finds too little within its limit and trades nothing.
-* Only `GTC` orders rest, so a resting `Order` has no time-in-force field (see `book.md`).
+* The end reason names the cause and `unfilled_qty` gives the amount: `NoLiquidity` when an IOC finds nothing more within its limit (or a market order finds the other side empty), `InsufficientQty` when a FOK finds too little within its limit and trades nothing.
+* Only `GTC` limit orders rest, so a resting `Order` has no time-in-force or order-type field (see `book.md`).
 
 ### The FOK check
 
@@ -51,19 +74,19 @@
 
 ## `submit_order` step by step
 
-* **Check** the request: an id of `no_order_id`, a side of `Side::None`, zero quantity and an id that is already in the book are refused. A refused request sends only `OrderRejected` and changes nothing; every check runs before anything is changed, so a request never trades and is then rejected.
-* **Accept**: `OrderAccepted` reports the whole request as it was sent, with its time in force.
+* **Check** the request: an id of `no_order_id`, a side of `Side::None`, zero quantity, an id that is already in the book, a limit order without a price and a market order with one are refused. A refused request sends only `OrderRejected` and changes nothing; every check runs before anything is changed, so a request never trades and is then rejected.
+* **Accept**: `OrderAccepted` reports the whole request as it was sent, with its order type and time in force.
 * **Check a FOK**: if `can_fill` says the book cannot fill it, the order ends here (`OrderEnded`, reason `InsufficientQty`) and nothing trades.
-* **Match**: `match_orders` trades the request against the other side and returns the quantity left.
-* **Rest or end**: if something is left, an IOC's rest is cancelled (`OrderEnded`, reason `NoLiquidity`), and any other order's rest is added to the book (`OrderAdded`), with what already traded as its `executed_qty`; if nothing is left, the order ends without ever resting (`OrderEnded`, reason `Filled`).
+* **Match**: `match_orders` trades the request against the other side, with the request's price as its limit (none for a market order), and returns the quantity left.
+* **Rest or end**: if something is left, an IOC's or a market order's rest is cancelled (`OrderEnded`, reason `NoLiquidity`), and any other order's rest is added to the book (`OrderAdded`), with what already traded as its `executed_qty`; if nothing is left, the order ends without ever resting (`OrderEnded`, reason `Filled`).
 
 | Result | When |
 |---|---|
 | `Rested` | nothing traded; the whole order rests |
 | `PartiallyFilled` | some traded, the rest rests |
 | `Filled` | all of it traded; nothing rests |
-| `Cancelled` | an IOC with something left, or a FOK the book could not fill; what did not trade is cancelled |
-| `InvalidOrderId`, `InvalidSide`, `DuplicateOrderId`, `ZeroQuantity` | refused before any change |
+| `Cancelled` | an IOC or a market order with something left, or a FOK the book could not fill; what did not trade is cancelled |
+| `InvalidOrderId`, `InvalidSide`, `DuplicateOrderId`, `ZeroQuantity`, `MarketWithPrice`, `MissingPrice` | refused before any change |
 
 ## The events of a sweep
 
@@ -193,7 +216,11 @@
 * A FOK that trades and then undoes its trades if it falls short: no separate check, but the events of those trades have already gone out, and every maker it touched must be put back.
 * A FOK the book cannot fill answered with `OrderRejected`: one event fewer, but the request was valid, and a rejection means a bad request.
 * `can_fill` adding up every level within the limit and then comparing: simpler, but it reads every level even when the first one is enough.
-* `can_fill` taking the whole request, like `match_orders`: but it needs only the side, the limit and the quantity, and taking just those shows it reads nothing else.
+* `can_fill` and `match_orders` taking the whole request: but they need only the side, the limit and the quantity (and `match_orders` the id), and a modify's taker is not a request: its quantity is what is open, not a total. Taking just those values shows what each reads.
+* A special price meaning "market" (0, or the largest price): no optional needed, but 0 is a real price for some instruments, and a forgotten price would quietly become a market order.
+* The optional price alone, with no type field: one field fewer, but a limit order whose price was forgotten would sweep the book instead of being refused.
+* A separate call for market orders: no type field, but two entry points that must check, accept and end orders the same way.
+* A market order with something left resting in the book: it has no price to rest at, so its rest is cancelled, whatever its time in force.
 
 ## References
 

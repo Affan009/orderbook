@@ -99,7 +99,7 @@ struct Trade {
 struct OrderAccepted {
     core::SeqNum seq;
     core::OrderId id;
-    std::optional<core::Price> price;
+    std::optional<core::Price> price;   // as sent: empty for a market order
     core::Qty total_qty;
     core::Timestamp arrival_time;
     core::Side side;

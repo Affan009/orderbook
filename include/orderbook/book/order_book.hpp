@@ -26,7 +26,7 @@ struct OrderRequest {
     core::OrderId id;
     core::Side side;
     OrderType order_type{OrderType::Limit};
-    std::optional<core::Price> price;
+    std::optional<core::Price> price;   // a limit order's price; empty for a market order
     core::Qty total_qty;
     core::Timestamp arrival_time;
     TimeInForce time_in_force{TimeInForce::GTC};

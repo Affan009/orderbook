@@ -347,6 +347,8 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
     if (orders_by_id_.contains(request.id)) {
         return reject(Operation::Submit, request.id, SubmitResult::DuplicateOrderId);
     }
+    // The type and the price must agree: a forgotten price must never turn a limit order into a
+    // market sweep.
     if (request.order_type == OrderType::Limit && !request.price.has_value()) {
         return reject(Operation::Submit, request.id, SubmitResult::MissingPrice);
     }
@@ -371,11 +373,13 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
         }
     }
 
+    // A market order has no price, so it trades with no limit.
     const core::Qty remaining_qty = match_orders(
         request.id, request.side, request.price, request.total_qty
     );
 
     if (remaining_qty > core::Qty{0}) {
+        // An IOC or a market order never rests: what is left is cancelled.
         if (request.time_in_force == TimeInForce::IOC || request.order_type == OrderType::Market) {
             send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
                             .unfilled_qty = remaining_qty, .reason = EndReason::NoLiquidity,
