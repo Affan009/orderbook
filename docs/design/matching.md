@@ -22,12 +22,12 @@
 | `OrderType` | Price | What happens to the order |
 |---|---|---|
 | `Limit` | required | trades at its price or better; what is left follows its time in force |
-| `Market` | none | trades at whatever the other side offers, best price first, until it is filled or the side is empty; it never rests |
+| `Market` | none | trades at whatever the other side offers, best price first, until it is filled, the side is empty, or it reaches the book's protection limit; it never rests |
 
 * `price` is a `std::optional<Price>`: a limit order must carry one and a market order must not. A limit order without a price is refused (`MissingPrice`), and so is a market order with one (`MarketWithPrice`). The type is a field of its own, so a forgotten price is refused instead of turning a limit order into a market sweep.
 * No price value stands for "no price": 0 is a real price for some instruments, such as spreads, so an empty optional is the only way to say "none".
-* A market order never rests, whatever its time in force: what is left is cancelled (`OrderEnded`, reason `NoLiquidity`), and the result is `Cancelled`. A market `FOK` trades only if the whole other side holds enough, at any price.
-* `match_orders` and `can_fill` take their limit as a `std::optional<Price>`, so the request's price is passed on as it is: no price means no limit.
+* A market order never rests, whatever its time in force: what is left is cancelled (`OrderEnded`, reason `NoLiquidity`), and the result is `Cancelled`. A market `FOK` trades only if the other side holds enough within its limit (the whole side when the book has no protection band).
+* `match_orders` and `can_fill` take their limit as a `std::optional<Price>`: a limit order passes its price, and a market order passes its protection limit, which is empty (no limit) when the book has no band.
 * Example: sells of 60 @ 18745, 30 @ 18750 and 50 @ 18760 rest in the book (sequence numbers 1 to 3). A market buy of 100 arrives, `GTC`. It takes the first two levels and 10 of the 50 at 18760, which keep their place with 40 left:
 
 | seq | Event | Details |
@@ -37,6 +37,26 @@
 | 9 | `Trade` | 10 @ 18760 |
 | 10 | `OrderReduced` | the maker at 18760, 40 left |
 | 11 | `OrderEnded` | 0 unfilled, `Filled`, `last = true` |
+
+### The protection limit
+
+* A market order takes whatever the other side offers. On a thin side that can be a disaster: with asks of 60 @ 18745, 30 @ 18750 and then nothing until 19500, a market buy of 100 pays 19500 for its last 10. The protection limit stops it at a fixed distance from where the market was when it arrived, and cancels the rest.
+* It is a book setting, chosen by whoever runs the venue and fixed when the book is built: `OrderBook(listener, BookConfig{.protection_band = PriceDelta{10}})`. `BookConfig` holds the book's settings; `protection_band` is a `PriceDelta` (a distance in ticks, see `core.md`), and empty by default, which means no limit.
+* A negative band throws `std::invalid_argument`, because it comes from configuration and must be caught in every build. A band of 0 is allowed: only the best price may trade.
+* `protection_limit(taker_side)` works out the limit: the best ask + band for a buy, the best bid − band for a sell. It is empty when there is no band, or when the other side is empty (nothing can trade, so no limit is needed).
+* The limit is worked out once, when the order arrives (or when a modify turns an order into a market order), and stays fixed during the sweep. A limit that moved each time a level emptied would walk through the whole book and protect nothing.
+* It is clamped at the largest or smallest `Price` instead of overflowing. The check compares the best price with `max() - band` (or `min() + band`), which cannot overflow because the band is never negative.
+* What is left is cancelled, as for every market order. The end reason tells why it stopped: `ProtectionLimit` when the other side still has orders after matching (they were beyond the limit), `NoLiquidity` when it ran out.
+* A market `FOK` checks only what lies within the limit, and a modify to a market order is protected the same way. A limit order is not affected: its own price is its limit.
+* Example: a band of 10 and the same three sells. The limit is 18745 + 10 = 18755, so the 50 at 18760 are beyond it:
+
+| seq | Event | Details |
+|---|---|---|
+| 4 | `OrderAccepted` | buy 100, `Market`, no price, `GTC` |
+| 5–8 | `Trade`, `OrderRemoved` (twice) | 60 @ 18745, then 30 @ 18750 |
+| 9 | `OrderEnded` | 10 unfilled, `ProtectionLimit`, `last = true` |
+
+* With only the first two sells in the book, the same order takes 90 and ends with `NoLiquidity`: nothing was left beyond the limit.
 
 ## Time in force
 
@@ -49,7 +69,7 @@
 | `FOK` (fill or kill) | trades all of it right now, or nothing at all |
 
 * An IOC or FOK with something left is not rejected: the request was valid, so it was accepted, and it ends with `OrderEnded`. The result is `Cancelled`, and its id is free again.
-* The end reason names the cause and `unfilled_qty` gives the amount: `NoLiquidity` when an IOC finds nothing more within its limit (or a market order finds the other side empty), `InsufficientQty` when a FOK finds too little within its limit and trades nothing.
+* The end reason names the cause and `unfilled_qty` gives the amount: `NoLiquidity` when an IOC finds nothing more within its limit (or a market order finds the other side empty), `InsufficientQty` when a FOK finds too little within its limit and trades nothing, `ProtectionLimit` when a market order stops at the book's protection limit with orders left beyond it.
 * Only `GTC` limit orders rest, so a resting `Order` has no time-in-force or order-type field (see `book.md`).
 
 ### The FOK check
@@ -76,9 +96,10 @@
 
 * **Check** the request: an id of `no_order_id`, a side of `Side::None`, zero quantity, an id that is already in the book, a limit order without a price and a market order with one are refused. A refused request sends only `OrderRejected` and changes nothing; every check runs before anything is changed, so a request never trades and is then rejected.
 * **Accept**: `OrderAccepted` reports the whole request as it was sent, with its order type and time in force.
+* **Work out the limit**: a limit order's own price, or a market order's protection limit (empty when the book has no band).
 * **Check a FOK**: if `can_fill` says the book cannot fill it, the order ends here (`OrderEnded`, reason `InsufficientQty`) and nothing trades.
-* **Match**: `match_orders` trades the request against the other side, with the request's price as its limit (none for a market order), and returns the quantity left.
-* **Rest or end**: if something is left, an IOC's or a market order's rest is cancelled (`OrderEnded`, reason `NoLiquidity`), and any other order's rest is added to the book (`OrderAdded`), with what already traded as its `executed_qty`; if nothing is left, the order ends without ever resting (`OrderEnded`, reason `Filled`).
+* **Match**: `match_orders` trades the request against the other side, up to that limit, and returns the quantity left.
+* **Rest or end**: if something is left, an IOC's or a market order's rest is cancelled (`OrderEnded`, reason `NoLiquidity`, or `ProtectionLimit` for a market order stopped at its limit), and any other order's rest is added to the book (`OrderAdded`), with what already traded as its `executed_qty`; if nothing is left, the order ends without ever resting (`OrderEnded`, reason `Filled`).
 
 | Result | When |
 |---|---|
@@ -149,7 +170,7 @@
 * A trader whose order is resting can turn it into a market order: "take what is there now", in one message instead of a cancel and a new order. A resting order is always a limit order, so this is the only change of type.
 * `order_type` and `price` follow the same rules as in `submit_order`: a market modify carries no price, a limit modify must carry one, and `MarketWithPrice` and `MissingPrice` refuse the rest.
 * It always loses priority: it has no price, and no price is never the same price as the one the order rests at. So it is never `Unchanged` or `KeptPriority`, even with a smaller quantity.
-* It leaves its queue (`OrderRemoved`, reason `Modified`), trades with no limit, and never rests again: if the other side runs out, the rest is cancelled (`OrderEnded`, reason `NoLiquidity`), and the result is `Cancelled`.
+* It leaves its queue (`OrderRemoved`, reason `Modified`), trades up to its protection limit (none when the book has no band), and never rests again: what is left is cancelled (`OrderEnded`, reason `ProtectionLimit` if it stopped at its limit, `NoLiquidity` if the other side ran out), and the result is `Cancelled`.
 * What has already traded still counts: a new total at or below it cancels the order without trading, as for a limit modify.
 * Example: sells of 60 @ 18745 and 30 @ 18750 rest in the book, and a buy of 100 @ 18740 (order A, sequence numbers 1 to 3). A modifies to a market buy of 70:
 
@@ -170,7 +191,7 @@
   * **Nothing changes** (same price, same open quantity): `OrderModified` alone, `last = true`.
   * **Cancelled** (new open is 0): `OrderRemoved` (reason `Modified`) with what was still open. It never trades, even at a price that would cross.
   * **Keeps priority** (same price, smaller open quantity): `OrderReduced` (reason `Modified`). Its place and arrival time stay.
-  * **Loses priority** (a new price or a larger open quantity): `OrderRemoved` (reason `Modified`), then the order meets the book as a taker with its new open quantity, through the same `match_orders` as `submit_order`. Whatever is left of a limit modify rests at the new price with the request's arrival time (`OrderAdded`), behind the orders already there; what is left of a market modify is cancelled (`OrderEnded`, reason `NoLiquidity`); if nothing is left, the order ends (`OrderEnded`, reason `Filled`).
+  * **Loses priority** (a new price or a larger open quantity): `OrderRemoved` (reason `Modified`), then the order meets the book as a taker with its new open quantity, through the same `match_orders` as `submit_order`. Whatever is left of a limit modify rests at the new price with the request's arrival time (`OrderAdded`), behind the orders already there; what is left of a market modify is cancelled (`OrderEnded`, reason `NoLiquidity` or `ProtectionLimit`); if nothing is left, the order ends (`OrderEnded`, reason `Filled`).
 * An order that rests again keeps its count: its `executed_qty` is the old count plus what traded during the modify.
 
 | Result | When |
@@ -238,6 +259,11 @@
 * The optional price alone, with no type field: one field fewer, but a limit order whose price was forgotten would sweep the book instead of being refused.
 * A separate call for market orders: no type field, but two entry points that must check, accept and end orders the same way.
 * A market order with something left resting in the book: it has no price to rest at, so its rest is cancelled, whatever its time in force.
+* A protection limit carried by each order (CppTrader's slippage): but venues set it, not traders, so it is a book setting.
+* The limit measured from the order's own side (Eurex): it needs a fallback when that side is empty, while the best opposite price is the price the order trades against first (CME, Cboe).
+* A limit worked out again as levels empty: it would move with the sweep and stop nothing.
+* The band as a `Price`: a distance would pass as a price level. As a plain integer, it would mix with any number.
+* The band checked at each call site before working out the limit: it reads as "only with a band", but the rule would be written in both `submit_order` and `modify_order`, and the helper would break if called without one.
 
 ## References
 

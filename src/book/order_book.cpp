@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <cassert>
+#include <limits>
 #include <optional>
 #include <ostream>
+#include <stdexcept>
 #include <type_traits>
 
 #include "orderbook/book/order_book.hpp"
@@ -14,7 +16,12 @@ NullListener null_listener;
 } // namespace
 
 OrderBook::OrderBook() : listener_{&null_listener} {}
-OrderBook::OrderBook(OrderBookListener& listener) : listener_{&listener} {}
+OrderBook::OrderBook(OrderBookListener& listener, BookConfig config)
+    : listener_{&listener}, config_{config} {
+    if (config_.protection_band.has_value() && config_.protection_band->value() < 0) {
+        throw std::invalid_argument{"protection band must not be negative"};
+    }
+}
 
 template <typename Event>
 void OrderBook::send(const Event& event) {
@@ -362,9 +369,14 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
                        .order_type = request.order_type,
                        .time_in_force = request.time_in_force, .last = false});
 
+    // Worked out once, on arrival: a market order's limit comes from the protection band, and
+    // stays empty with no band; a limit order's limit is its own price.
+    const std::optional<core::Price> limit = (request.order_type == OrderType::Market) ?
+                                              protection_limit(request.side) : request.price;
+
     // A FOK trades in full or not at all: if the book cannot fill it, nothing trades.
     if (request.time_in_force == TimeInForce::FOK) {
-        if (!can_fill(request.side, request.price, request.total_qty)) {
+        if (!can_fill(request.side, limit, request.total_qty)) {
             send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
                             .unfilled_qty = request.total_qty,
                             .reason = EndReason::InsufficientQty,
@@ -373,16 +385,22 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
         }
     }
 
-    // A market order has no price, so it trades with no limit.
+    // Matching stops at `limit`; a market order without a protection band has none and sweeps.
     const core::Qty remaining_qty = match_orders(
-        request.id, request.side, request.price, request.total_qty
+        request.id, request.side, limit, request.total_qty
     );
 
     if (remaining_qty > core::Qty{0}) {
         // An IOC or a market order never rests: what is left is cancelled.
         if (request.time_in_force == TimeInForce::IOC || request.order_type == OrderType::Market) {
+            const std::optional<core::Price> best_opposite =
+                (request.side == core::Side::Buy) ? best_ask() : best_bid();
+            const bool stopped_at_limit =
+                request.order_type == OrderType::Market && best_opposite.has_value();
+            const EndReason reason =
+                stopped_at_limit ? EndReason::ProtectionLimit : EndReason::NoLiquidity; 
             send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
-                            .unfilled_qty = remaining_qty, .reason = EndReason::NoLiquidity,
+                            .unfilled_qty = remaining_qty, .reason = reason,
                             .last = true});
             assert(!is_crossed() && "Book must be uncrossed");
             return SubmitResult::Cancelled;
@@ -527,17 +545,27 @@ ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
                       .open_qty = removed.open_qty,
                       .reason = RemoveReason::Modified, .last = false});
 
+    // Worked out once, on arrival: a market order's limit comes from the protection band, and
+    // stays empty with no band; a limit order's limit is its own price.
+    const std::optional<core::Price> limit = (request.order_type == OrderType::Market) ?
+                                              protection_limit(order_side) : request.price;
+
     // Only what is open meets the book, so that is the taker's whole quantity.
     const core::Qty remaining_qty = match_orders(
-        request.id, order_side, request.price, new_open_qty
+        request.id, order_side, limit, new_open_qty
     );
 
     // A market order never rests: what is left is cancelled. A limit order's rest goes to the
     // new price, behind the orders already there.
     if (remaining_qty > core::Qty{0}) {
         if (request.order_type == OrderType::Market) {
+            const std::optional<core::Price> best_opposite =
+                (order_side == core::Side::Buy) ? best_ask() : best_bid();
+            const bool stopped_at_limit = best_opposite.has_value();
+            const EndReason reason =
+                stopped_at_limit ? EndReason::ProtectionLimit : EndReason::NoLiquidity;
             send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
-                            .unfilled_qty = remaining_qty, .reason = EndReason::NoLiquidity,
+                            .unfilled_qty = remaining_qty, .reason = reason,
                             .last = true});
             assert(!is_crossed() && "Book must be uncrossed");
 
@@ -590,6 +618,31 @@ bool OrderBook::can_fill(core::Side side, std::optional<core::Price> limit, core
     }
     return false;
 }
+
+std::optional<core::Price> OrderBook::protection_limit(core::Side taker_side) const {
+    if (!config_.protection_band.has_value()) return std::nullopt;
+
+    const std::optional<core::Price> best_opposite = (taker_side == core::Side::Buy) ?
+                                                      best_ask() : best_bid();
+    if (!best_opposite.has_value()) return std::nullopt;
+
+    const std::int64_t best = best_opposite->value();
+    const std::int64_t band = config_.protection_band->value();
+
+    // Clamp instead of overflowing: max() - band (or min() + band) cannot overflow, because the
+    // band is never negative.
+    if (taker_side == core::Side::Buy) {
+        if (best > std::numeric_limits<std::int64_t>::max() - band) {
+            return core::Price{std::numeric_limits<std::int64_t>::max()};
+        }
+        return core::Price{best + band};
+    }
+
+    if (best < std::numeric_limits<std::int64_t>::min() + band) {
+        return core::Price{std::numeric_limits<std::int64_t>::min()};
+    }
+    return core::Price{best - band};
+} 
 
 std::optional<Order> OrderBook::find_order(core::OrderId id) const {
     const auto map_it = orders_by_id_.find(id);

@@ -27,6 +27,10 @@ private:
 // Price type counts the number of ticks, and not currencies (dollars or rupees).
 using Price = StrongType<struct PriceTag>;
 
+// PriceDelta counts a distance between two prices in ticks, like a duration next to a time point.
+// It is kept apart from Price, so a distance can never be used as a price level.
+using PriceDelta = StrongType<struct PriceDeltaTag>;
+
 // OrderId type works as an identifier for orders.
 // They are used for cancelling or modifying an order.
 using OrderId = StrongType<struct OrderIdTag>;

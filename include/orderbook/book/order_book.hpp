@@ -41,11 +41,18 @@ struct ModifyRequest {
     core::Timestamp arrival_time;
 };
 
+// Settings fixed when the book is built, chosen by whoever runs the venue.
+// protection_band: how far past the best opposite price a market order may trade; empty means
+// no limit.
+struct BookConfig {
+    std::optional<core::PriceDelta> protection_band;
+};
+
 // Orderbook structure that collects and sorts bids and asks according to price level.
 class OrderBook {
 public:
     OrderBook();
-    explicit OrderBook(OrderBookListener& listener);
+    explicit OrderBook(OrderBookListener& listener, BookConfig config = {});
 
     OrderBook(const OrderBook&) = delete;
     OrderBook& operator=(const OrderBook&) = delete;
@@ -145,6 +152,11 @@ private:
     // than `limit`, counting level totals from the best. A FOK uses it before any trade.
     bool can_fill(core::Side side, std::optional<core::Price> limit, core::Qty needed) const;
 
+    // The furthest price a market order from `taker_side` may trade at: the best opposite price
+    // plus the band for a buy, minus it for a sell, clamped at the largest or smallest Price.
+    // Empty when the book has no band or the other side is empty.
+    std::optional<core::Price> protection_limit(core::Side taker_side) const;
+
     // Hands one event to the listener, with in_callback_ set for the duration of the call.
     template <typename Event>
     void send(const Event& event);
@@ -159,6 +171,8 @@ private:
     std::int64_t next_trade_{1};   // trade id of the next trade; the first trade has id 1
     bool in_callback_{false};      // true while a listener function runs and catches calls back in
                                    // (not a thread-safety mechanism)
+
+    BookConfig config_;
 
     std::map<core::Price, Level, std::greater<>> bids_;
     std::map<core::Price, Level> asks_;
