@@ -69,6 +69,11 @@ enum class Side : std::uint8_t { Buy, Sell, None };
 // The exchange provides this to the orderbook.
 using Timestamp = std::chrono::sys_time<std::chrono::nanoseconds>;
 
+// A date in the market's own calendar (FIX LocalMktDate), never worked out from a UTC Timestamp.
+using MarketDate = std::chrono::year_month_day;
+// "No date": year_month_day{} is year 0, month 0, day 0, which is never ok().
+inline constexpr MarketDate no_market_date{};
+
 // How many stored units make one whole unit.
 // It is used only when converting to or from real-world values (loading or displaying data).
 // (The book never uses it, it only works in ticks and steps).

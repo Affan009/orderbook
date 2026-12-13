@@ -102,7 +102,7 @@ TEST_F(ProtectedBook, ABuyStopsAtTheLimitAndTheRestIsCancelled) {
     EXPECT_THAT(recorder.events, ElementsAre(
         OrderAccepted{.seq = SeqNum{4}, .id = OrderId{1}, .price = std::nullopt,
                       .total_qty = Qty{100}, .arrival_time = Timestamp{4ns}, .side = Side::Buy,
-                      .order_type = OrderType::Market, .time_in_force = TimeInForce::GTC,
+                      .order_type = OrderType::Market, .time_in_force = TimeInForce::GFD,
                       .last = false},
         Trade{.seq = SeqNum{5}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{60},
@@ -139,7 +139,7 @@ TEST_F(ProtectedBook, ASellStopsAtTheLimitAndTheRestIsCancelled) {
     EXPECT_THAT(recorder.events, ElementsAre(
         OrderAccepted{.seq = SeqNum{4}, .id = OrderId{1}, .price = std::nullopt,
                       .total_qty = Qty{100}, .arrival_time = Timestamp{4ns}, .side = Side::Sell,
-                      .order_type = OrderType::Market, .time_in_force = TimeInForce::GTC,
+                      .order_type = OrderType::Market, .time_in_force = TimeInForce::GFD,
                       .last = false},
         Trade{.seq = SeqNum{5}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18742}, .qty = Qty{40},
@@ -177,7 +177,7 @@ TEST_F(ProtectedBook, APriceExactlyAtTheLimitTrades) {
     EXPECT_THAT(recorder.events, ElementsAre(
         OrderAccepted{.seq = SeqNum{3}, .id = OrderId{1}, .price = std::nullopt,
                       .total_qty = Qty{100}, .arrival_time = Timestamp{3ns}, .side = Side::Buy,
-                      .order_type = OrderType::Market, .time_in_force = TimeInForce::GTC,
+                      .order_type = OrderType::Market, .time_in_force = TimeInForce::GFD,
                       .last = false},
         Trade{.seq = SeqNum{4}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{60},
@@ -212,7 +212,7 @@ TEST_F(ProtectedBook, RunningOutWithinTheLimitIsNoLiquidity) {
     EXPECT_THAT(recorder.events, ElementsAre(
         OrderAccepted{.seq = SeqNum{3}, .id = OrderId{1}, .price = std::nullopt,
                       .total_qty = Qty{100}, .arrival_time = Timestamp{3ns}, .side = Side::Buy,
-                      .order_type = OrderType::Market, .time_in_force = TimeInForce::GTC,
+                      .order_type = OrderType::Market, .time_in_force = TimeInForce::GFD,
                       .last = false},
         Trade{.seq = SeqNum{4}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{60},
@@ -244,7 +244,7 @@ TEST_F(ProtectedBook, AnEmptyOtherSideIsNoLiquidity) {
     EXPECT_THAT(recorder.events, ElementsAre(
         OrderAccepted{.seq = SeqNum{1}, .id = OrderId{1}, .price = std::nullopt,
                       .total_qty = Qty{100}, .arrival_time = Timestamp{1ns}, .side = Side::Buy,
-                      .order_type = OrderType::Market, .time_in_force = TimeInForce::GTC,
+                      .order_type = OrderType::Market, .time_in_force = TimeInForce::GFD,
                       .last = false},
         OrderEnded{.seq = SeqNum{2}, .id = OrderId{1}, .unfilled_qty = Qty{100},
                    .reason = EndReason::NoLiquidity, .last = true}
@@ -367,7 +367,7 @@ TEST_F(ProtectedBook, ALimitOrderIsNotStoppedByTheBand) {
     EXPECT_THAT(recorder.events, ElementsAre(
         OrderAccepted{.seq = SeqNum{4}, .id = OrderId{1}, .price = Price{18760},
                       .total_qty = Qty{100}, .arrival_time = Timestamp{4ns}, .side = Side::Buy,
-                      .order_type = OrderType::Limit, .time_in_force = TimeInForce::GTC,
+                      .order_type = OrderType::Limit, .time_in_force = TimeInForce::GFD,
                       .last = false},
         Trade{.seq = SeqNum{5}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{60},
@@ -410,7 +410,7 @@ TEST_F(ProtectedBook, ABandOfZeroTradesOnlyAtTheBestPrice) {
     EXPECT_THAT(recorder.events, ElementsAre(
         OrderAccepted{.seq = SeqNum{3}, .id = OrderId{1}, .price = std::nullopt,
                       .total_qty = Qty{100}, .arrival_time = Timestamp{3ns}, .side = Side::Buy,
-                      .order_type = OrderType::Market, .time_in_force = TimeInForce::GTC,
+                      .order_type = OrderType::Market, .time_in_force = TimeInForce::GFD,
                       .last = false},
         Trade{.seq = SeqNum{4}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{60},

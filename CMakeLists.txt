@@ -72,6 +72,7 @@ add_executable(orderbook_book_tests
     tests/book/market_test.cpp
     tests/book/market_modify_test.cpp
     tests/book/protection_test.cpp
+    tests/book/validity_test.cpp
     tests/book/execute_test.cpp
     tests/book/modify_test.cpp
     tests/book/in_flight_test.cpp

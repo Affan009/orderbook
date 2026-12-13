@@ -185,9 +185,9 @@ TEST_F(IocBook, TheIdIsFreeAfterACancelledIoc) {
     expect_sound_book();
 }
 
-// A request that names no time in force is GTC (good till cancelled): it rests as before, and
-// OrderAccepted says GTC.
-TEST_F(IocBook, ARequestWithoutATimeInForceIsGtcAndRests) {
+// A request that names no time in force is GFD (good for day), as FIX and the venues default
+// (decision 0027): it rests, and OrderAccepted says GFD.
+TEST_F(IocBook, ARequestWithoutATimeInForceIsGfdAndRests) {
     EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
                                  .total_qty = Qty{100}, .arrival_time = Timestamp{1ns}}),
               SubmitResult::Rested);
@@ -195,7 +195,7 @@ TEST_F(IocBook, ARequestWithoutATimeInForceIsGtcAndRests) {
     EXPECT_THAT(recorder.events, ElementsAre(
         OrderAccepted{.seq = SeqNum{1}, .id = OrderId{1}, .price = Price{18745},
                       .total_qty = Qty{100}, .arrival_time = Timestamp{1ns}, .side = Side::Buy,
-                      .time_in_force = TimeInForce::GTC, .last = false},
+                      .time_in_force = TimeInForce::GFD, .last = false},
         OrderAdded{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
                    .open_qty = Qty{100}, .last = true}
     ));

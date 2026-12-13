@@ -9,6 +9,8 @@ using namespace orderbook::core;
 using orderbook::book::ApplyAddResult;
 using orderbook::book::InvariantViolation;
 using orderbook::book::OrderBook;
+using orderbook::book::SubmitResult;
+using orderbook::book::TimeInForce;
 
 // ---------- Test-only access to the book's private storage ----------
 // OrderBook declares `friend struct OrderBookTestAccess;`. Only these tests use it, to break
@@ -127,7 +129,8 @@ TEST_F(InvariantBook, HealthyAfterQueriesOnMissingPrices) {
 // ---------- The checker notices each kind of damage ----------
 // Each test breaks the book through OrderBookTestAccess and expects one specific report.
 // Precedence the checker follows, when one corruption breaks two things:
-//   an order's own checks (qty, side, price, index entry) come before its level's depth check,
+//   an order's own checks (qty, side, price, time in force, expire date, index entry) come before
+//   its level's depth check,
 //   and the walk over all orders comes before the final count comparison.
 
 TEST_F(InvariantBook, ReportsOrderWithZeroQty) {
@@ -148,6 +151,68 @@ TEST_F(InvariantBook, ReportsBuyOrderInAsks) {
 TEST_F(InvariantBook, ReportsOrderWhosePriceDiffersFromItsLevel) {
     OrderBookTestAccess::orders_by_id(book).at(OrderId{2})->price = Price{18741};
     EXPECT_EQ(book.check_invariants(), InvariantViolation::WrongPrice);
+}
+
+// ---------- Validity (decision 0027) ----------
+// A resting order is never IOC or FOK (they never rest), and it has an expire date exactly when
+// it is GTD.
+
+namespace {
+
+constexpr MarketDate december_18{std::chrono::year{2026}, std::chrono::month{12},
+                                 std::chrono::day{18}};
+
+}  // namespace
+
+// GTC (#1-#3 and #10, from the feed), GFD and GTD all rest healthily side by side.
+TEST_F(InvariantBook, HealthyWithEveryTimeInForceThatRests) {
+    ASSERT_EQ(book.submit_order({.id = OrderId{20}, .side = Side::Buy, .price = Price{18730},
+                                 .total_qty = Qty{10}, .arrival_time = Timestamp{5ns},
+                                 .time_in_force = TimeInForce::GFD}),
+              SubmitResult::Rested);
+    ASSERT_EQ(book.submit_order({.id = OrderId{21}, .side = Side::Sell, .price = Price{18750},
+                                 .total_qty = Qty{10}, .arrival_time = Timestamp{6ns},
+                                 .time_in_force = TimeInForce::GTD,
+                                 .expire_date = december_18}),
+              SubmitResult::Rested);
+    expect_healthy(book);
+}
+
+TEST_F(InvariantBook, ReportsIocOrderRestingInBids) {
+    OrderBookTestAccess::orders_by_id(book).at(OrderId{1})->time_in_force = TimeInForce::IOC;
+    EXPECT_EQ(book.check_invariants(), InvariantViolation::WrongTimeInForce);
+}
+
+TEST_F(InvariantBook, ReportsFokOrderRestingInAsks) {
+    OrderBookTestAccess::orders_by_id(book).at(OrderId{10})->time_in_force = TimeInForce::FOK;
+    EXPECT_EQ(book.check_invariants(), InvariantViolation::WrongTimeInForce);
+}
+
+// A GTD bid that has lost its date.
+TEST_F(InvariantBook, ReportsGtdOrderWithoutADate) {
+    ASSERT_EQ(book.submit_order({.id = OrderId{20}, .side = Side::Buy, .price = Price{18730},
+                                 .total_qty = Qty{10}, .arrival_time = Timestamp{5ns},
+                                 .time_in_force = TimeInForce::GTD,
+                                 .expire_date = december_18}),
+              SubmitResult::Rested);
+    OrderBookTestAccess::orders_by_id(book).at(OrderId{20})->expire_date = no_market_date;
+    EXPECT_EQ(book.check_invariants(), InvariantViolation::WrongExpireDate);
+}
+
+// A GTC ask (from the feed) that has gained a date.
+TEST_F(InvariantBook, ReportsGtcOrderWithADate) {
+    OrderBookTestAccess::orders_by_id(book).at(OrderId{10})->expire_date = december_18;
+    EXPECT_EQ(book.check_invariants(), InvariantViolation::WrongExpireDate);
+}
+
+// A GFD bid that has gained a date.
+TEST_F(InvariantBook, ReportsGfdOrderWithADate) {
+    ASSERT_EQ(book.submit_order({.id = OrderId{20}, .side = Side::Buy, .price = Price{18730},
+                                 .total_qty = Qty{10}, .arrival_time = Timestamp{5ns},
+                                 .time_in_force = TimeInForce::GFD}),
+              SubmitResult::Rested);
+    OrderBookTestAccess::orders_by_id(book).at(OrderId{20})->expire_date = december_18;
+    EXPECT_EQ(book.check_invariants(), InvariantViolation::WrongExpireDate);
 }
 
 TEST_F(InvariantBook, ReportsEmptyLevel) {

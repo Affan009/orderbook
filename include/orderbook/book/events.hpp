@@ -104,8 +104,9 @@ struct OrderAccepted {
     core::Timestamp arrival_time;
     core::Side side;
     OrderType order_type{OrderType::Limit};
-    TimeInForce time_in_force{TimeInForce::GTC};
+    TimeInForce time_in_force{TimeInForce::GFD};
     bool last;
+    core::MarketDate expire_date{core::no_market_date};
 
     bool operator==(const OrderAccepted&) const = default;
 };

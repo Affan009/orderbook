@@ -10,15 +10,21 @@ namespace orderbook::book {
 // market order carries no price, takes what the book offers and never rests.
 enum class OrderType : std::uint8_t { Limit, Market };
 
-// How long an order stays. GTC rests until cancelled; IOC trades what it can and cancels the
-// rest; FOK trades in full or not at all.
-enum class TimeInForce : std::uint8_t { GTC, IOC, FOK };
+// How long an order stays. GTC rests until cancelled; GFD until the end of its trading day;
+// GTD until the end of its expire date; IOC trades what it can and cancels the rest; FOK trades
+// in full or not at all.
+enum class TimeInForce : std::uint8_t { GTC, IOC, FOK, GFD, GTD };
 
 // A resting order in a limit order book.
 // Plain struct: each field enforces its own checks.
 struct Order {
     core::OrderId id;
     core::Side side;
+    // GTC by default, unlike a request (GFD): an Order built without one is treated as a feed
+    // order, which only the venue removes. Never IOC or FOK.
+    TimeInForce time_in_force{TimeInForce::GTC};
+    // A GTD order's last day; no_market_date otherwise.
+    core::MarketDate expire_date{core::no_market_date};
     core::Price price;
     core::Qty open_qty;         // what still waits in the book
     core::Qty executed_qty;     // what has traded so far; the total is open_qty + executed_qty

@@ -136,7 +136,10 @@ ApplyAddResult OrderBook::apply_add(
         return reject(Operation::ApplyAdd, id, ApplyAddResult::DuplicateOrderId);
     }
 
-    insert_resting(Order{id, side, price, open_qty, core::Qty{0}, arrival_time});
+    insert_resting(Order{.id = id, .side = side, .time_in_force = TimeInForce::GTC,
+                         .expire_date = core::no_market_date, .price = price,
+                         .open_qty = open_qty, .executed_qty = core::Qty{0},
+                         .arrival_time = arrival_time});
     send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = id, .side = side, .price = price,
                     .open_qty = open_qty, .last = true});
 
@@ -214,7 +217,10 @@ ApplyModifyResult OrderBook::apply_modify(
                           .price = removed.price, .open_qty = removed.open_qty,
                           .reason = RemoveReason::Modified, .last = false});
 
-        insert_resting(Order{id, side, new_price, new_open_qty, removed.executed_qty, time});
+        insert_resting(Order{.id = id, .side = side, .time_in_force = TimeInForce::GTC,
+                             .expire_date = core::no_market_date, .price = new_price,
+                             .open_qty = new_open_qty, .executed_qty = removed.executed_qty,
+                             .arrival_time = time});
         send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = id, .side = side,
                         .price = new_price, .open_qty = new_open_qty, .last = true});
     }
@@ -283,7 +289,10 @@ ApplyReplaceResult OrderBook::apply_replace(
                       .price = removed.price, .open_qty = removed.open_qty,
                       .reason = RemoveReason::Replaced, .last = false});
 
-    insert_resting(Order{new_id, removed.side, new_price, new_open_qty, core::Qty{0}, time});
+    insert_resting(Order{.id = new_id, .side = removed.side, .time_in_force = TimeInForce::GTC,
+                         .expire_date = core::no_market_date, .price = new_price,
+                         .open_qty = new_open_qty, .executed_qty = core::Qty{0},
+                         .arrival_time = time});
     send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = new_id, .side = removed.side,
                     .price = new_price, .open_qty = new_open_qty, .last = true});
 
@@ -362,12 +371,21 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
     if (request.order_type == OrderType::Market && request.price.has_value()) {
         return reject(Operation::Submit, request.id, SubmitResult::MarketWithPrice);
     }
+    if (request.time_in_force == TimeInForce::GTD && request.expire_date == core::no_market_date) {
+        return reject(Operation::Submit, request.id, SubmitResult::MissingExpireDate);
+    }
+    if (request.time_in_force != TimeInForce::GTD && request.expire_date != core::no_market_date) {
+        return reject(Operation::Submit, request.id, SubmitResult::DateWithoutGtd);
+    }
+    if (request.time_in_force == TimeInForce::GTD && !request.expire_date.ok()) {
+        return reject(Operation::Submit, request.id, SubmitResult::InvalidExpireDate);
+    }
 
     send(OrderAccepted{.seq = core::SeqNum{next_seq_++}, .id = request.id,
                        .price = request.price, .total_qty = request.total_qty,
                        .arrival_time = request.arrival_time, .side = request.side,
-                       .order_type = request.order_type,
-                       .time_in_force = request.time_in_force, .last = false});
+                       .order_type = request.order_type, .time_in_force = request.time_in_force,
+                       .last = false, .expire_date = request.expire_date});
 
     // Worked out once, on arrival: a market order's limit comes from the protection band, and
     // stays empty with no band; a limit order's limit is its own price.
@@ -409,6 +427,8 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
         // Whatever is left rests at the taker's own price.
         assert(request.price.has_value() && "A resting limit order has a price");
         insert_resting(Order{.id = request.id, .side = request.side,
+                             .time_in_force = request.time_in_force,
+                             .expire_date = request.expire_date,
                              .price = *request.price, .open_qty = remaining_qty,
                              .executed_qty = request.total_qty - remaining_qty,
                              .arrival_time = request.arrival_time});
@@ -495,6 +515,8 @@ ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
 
     const auto order_it = map_it->second;
     const core::Side order_side = order_it->side;
+    const TimeInForce order_time_in_force = order_it->time_in_force;
+    const core::MarketDate order_expire_date = order_it->expire_date;
     const core::Qty old_open_qty = order_it->open_qty;
     const core::Qty executed_qty = order_it->executed_qty;
 
@@ -577,6 +599,8 @@ ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
         // new open.
         assert(request.price.has_value() && "A resting limit order has a price");
         insert_resting(Order{.id = request.id, .side = order_side,
+                             .time_in_force = order_time_in_force,
+                             .expire_date = order_expire_date,
                              .price = *request.price, .open_qty = remaining_qty,
                              .executed_qty = executed_qty + (new_open_qty - remaining_qty),
                              .arrival_time = request.arrival_time});
@@ -719,6 +743,12 @@ std::optional<InvariantViolation> OrderBook::check_invariants() const {
             if (it->open_qty <= core::Qty{0}) return InvariantViolation::NonPositiveQty;
             else if (it->side != core::Side::Buy) return InvariantViolation::WrongSide;
             else if (it->price != price) return InvariantViolation::WrongPrice;
+            else if (it->time_in_force == TimeInForce::IOC ||
+                     it->time_in_force == TimeInForce::FOK)
+                     return InvariantViolation::WrongTimeInForce;
+            else if ((it->expire_date != core::no_market_date) !=
+                     (it->time_in_force == TimeInForce::GTD))
+                     return InvariantViolation::WrongExpireDate;
 
             const auto map_it = orders_by_id_.find(it->id);
             if (map_it == orders_by_id_.end() ||
@@ -738,6 +768,12 @@ std::optional<InvariantViolation> OrderBook::check_invariants() const {
             if (it->open_qty <= core::Qty{0}) return InvariantViolation::NonPositiveQty;
             else if (it->side != core::Side::Sell) return InvariantViolation::WrongSide;
             else if (it->price != price) return InvariantViolation::WrongPrice;
+            else if (it->time_in_force == TimeInForce::IOC ||
+                     it->time_in_force == TimeInForce::FOK)
+                     return InvariantViolation::WrongTimeInForce;
+            else if ((it->expire_date != core::no_market_date) !=
+                     (it->time_in_force == TimeInForce::GTD))
+                     return InvariantViolation::WrongExpireDate;
 
             const auto map_it = orders_by_id_.find(it->id);
             if (map_it == orders_by_id_.end() ||

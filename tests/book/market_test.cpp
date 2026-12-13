@@ -63,7 +63,7 @@ TEST_F(MarketBook, BuySweepsAsFarAsItNeeds) {
     EXPECT_THAT(recorder.events, ElementsAre(
         OrderAccepted{.seq = SeqNum{4}, .id = OrderId{1}, .price = std::nullopt,
                       .total_qty = Qty{100}, .arrival_time = Timestamp{4ns}, .side = Side::Buy,
-                      .order_type = OrderType::Market, .time_in_force = TimeInForce::GTC,
+                      .order_type = OrderType::Market, .time_in_force = TimeInForce::GFD,
                       .last = false},
         Trade{.seq = SeqNum{5}, .trade_id = TradeId{1}, .maker_id = OrderId{10},
               .taker_id = OrderId{1}, .price = Price{18745}, .qty = Qty{60},
@@ -168,7 +168,7 @@ TEST_F(MarketBook, IntoAnEmptyBookEndsWithNothingTraded) {
     EXPECT_THAT(recorder.events, ElementsAre(
         OrderAccepted{.seq = SeqNum{1}, .id = OrderId{1}, .price = std::nullopt,
                       .total_qty = Qty{100}, .arrival_time = Timestamp{1ns}, .side = Side::Buy,
-                      .order_type = OrderType::Market, .time_in_force = TimeInForce::GTC,
+                      .order_type = OrderType::Market, .time_in_force = TimeInForce::GFD,
                       .last = false},
         OrderEnded{.seq = SeqNum{2}, .id = OrderId{1}, .unfilled_qty = Qty{100},
                    .reason = EndReason::NoLiquidity, .last = true}
@@ -277,7 +277,8 @@ TEST_F(MarketBook, ALimitOrderWithoutAPriceIsRefused) {
 
 // ---------- Around it ----------
 
-// A request that does not set an order type is a limit order, and its accepted event says so.
+// A request that does not set an order type is a limit order, and its accepted event says so
+// (it sets no time in force either, so that is GFD).
 TEST_F(MarketBook, ARequestWithoutAnOrderTypeIsALimitOrder) {
     EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18740},
                                  .total_qty = Qty{50}, .arrival_time = Timestamp{1ns}}),
@@ -286,7 +287,7 @@ TEST_F(MarketBook, ARequestWithoutAnOrderTypeIsALimitOrder) {
     EXPECT_THAT(recorder.events, ElementsAre(
         OrderAccepted{.seq = SeqNum{1}, .id = OrderId{1}, .price = Price{18740},
                       .total_qty = Qty{50}, .arrival_time = Timestamp{1ns}, .side = Side::Buy,
-                      .order_type = OrderType::Limit, .time_in_force = TimeInForce::GTC,
+                      .order_type = OrderType::Limit, .time_in_force = TimeInForce::GFD,
                       .last = false},
         OrderAdded{.seq = SeqNum{2}, .id = OrderId{1}, .side = Side::Buy, .price = Price{18740},
                    .open_qty = Qty{50}, .last = true}

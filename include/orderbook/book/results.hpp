@@ -9,7 +9,8 @@ namespace orderbook::book {
 enum class SubmitResult : std::uint8_t {
     Rested, PartiallyFilled, Filled, Cancelled,
     InvalidOrderId, InvalidSide, DuplicateOrderId, ZeroQuantity,
-    MarketWithPrice, MissingPrice
+    MarketWithPrice, MissingPrice, MissingExpireDate,
+    DateWithoutGtd, InvalidExpireDate
 };
 enum class CancelResult : std::uint8_t { Cancelled, UnknownOrderId };
 // Tells the result of a trader's modify; only Unchanged and KeptPriority keep the order's place.

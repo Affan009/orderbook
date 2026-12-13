@@ -18,7 +18,8 @@ namespace orderbook::book {
 // Tells which rule check_invariants() found broken first.
 enum class InvariantViolation : std::uint8_t {
     EmptyLevel, NonPositiveQty, WrongSide, WrongPrice,
-    IndexMismatch, DepthMismatch, CountMismatch
+    IndexMismatch, DepthMismatch, CountMismatch,
+    WrongTimeInForce, WrongExpireDate
 };
 
 // What a trader asks submit_order for: the order before it meets the book.
@@ -29,7 +30,8 @@ struct OrderRequest {
     std::optional<core::Price> price;   // a limit order's price; empty for a market order
     core::Qty total_qty;
     core::Timestamp arrival_time;
-    TimeInForce time_in_force{TimeInForce::GTC};
+    TimeInForce time_in_force{TimeInForce::GFD};
+    core::MarketDate expire_date{core::no_market_date};
 };
 
 // What a trader asks modify_order for: the order's new terms; the side stays as it rests.

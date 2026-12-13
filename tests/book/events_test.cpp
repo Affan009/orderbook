@@ -765,6 +765,9 @@ static_assert(sizeof(BookEvent) <= 64, "one BookEvent must fit in a 64-byte cach
 // BookEvent is as large as its largest event plus its type tag, so Trade (with
 // trade_id and taker_id) must stay at 56 bytes or less for BookEvent to keep fitting.
 static_assert(sizeof(Trade) <= 56, "Trade must leave room for BookEvent's type tag");
+// OrderAccepted echoes the request, expire date included, and must also stay within 56 bytes.
+static_assert(sizeof(OrderAccepted) <= 56,
+              "OrderAccepted must leave room for BookEvent's type tag");
 
 // The default listener accepts a trade and does nothing (a book with no listener must not care).
 TEST(TradeEvent, DefaultListenerIgnoresTrades) {

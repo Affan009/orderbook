@@ -72,7 +72,14 @@ inline void PrintTo(const OrderAccepted& e, std::ostream* os) {
     }
     *os << " total=" << e.total_qty.value()
         << " arrival_ns=" << e.arrival_time.time_since_epoch().count()
-        << " tif=" << static_cast<int>(e.time_in_force) << " last=" << e.last << "}";
+        << " tif=" << static_cast<int>(e.time_in_force) << " last=" << e.last << " expire=";
+    if (e.expire_date == orderbook::core::no_market_date) {
+        *os << "none";
+    } else {
+        *os << int(e.expire_date.year()) << '-' << unsigned(e.expire_date.month()) << '-'
+            << unsigned(e.expire_date.day());
+    }
+    *os << "}";
 }
 inline void PrintTo(const OrderEnded& e, std::ostream* os) {
     *os << "Ended{seq=" << e.seq.value() << " id=" << e.id.value()
@@ -105,6 +112,9 @@ inline void PrintTo(SubmitResult r, std::ostream* os) {
         case SubmitResult::InvalidSide: *os << "InvalidSide"; return;
         case SubmitResult::MarketWithPrice: *os << "MarketWithPrice"; return;
         case SubmitResult::MissingPrice: *os << "MissingPrice"; return;
+        case SubmitResult::MissingExpireDate: *os << "MissingExpireDate"; return;
+        case SubmitResult::DateWithoutGtd: *os << "DateWithoutGtd"; return;
+        case SubmitResult::InvalidExpireDate: *os << "InvalidExpireDate"; return;
     }
     *os << "SubmitResult(" << static_cast<int>(r) << ")";
 }
