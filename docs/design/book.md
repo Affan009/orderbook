@@ -19,6 +19,7 @@
 | `apply_reduce(id, by)` | #1 by 30 | lowers the order's quantity by `by` and keeps its place; if `by` is at least what is left, then it removes the order entirely. If `by` is more than what is left, the feed has overstated the reduction, so the result is `OverReduced` instead of `Removed`. It rejects unknown order ids and zero quantity. |
 | `apply_replace(old_id, new_id, price, open_qty, time)` | #1 → #7 @ 18742 | retires `old_id` and adds `new_id` at the back with the old order’s side and the given `price`, `open_qty` and `time`; the new order starts with nothing executed. It rejects unknown old order id, zero quantity, a `new_id` of `no_order_id` and a `new_id` that is already present. |
 | `apply_execute(id, fill_qty, trade_id, price, printable)` | #1 traded 40 | copies a feed's execution: the order's open quantity goes down by what traded, and it leaves the book when nothing is left (see `matching.md`). It rejects unknown order ids and zero quantity. |
+| `apply_clear()` | the feed resets | removes every order and every level, sends one `BookCleared` (even when the book was empty) and returns how many orders it removed (see "A feed's reset"). |
 | `submit_order(request)` | Bob: buy 120 @ 18745 | the trader's new order, which may trade before it rests (see `matching.md`). |
 | `modify_order(request)` | #1 to a total of 60 | the trader's modify, which may trade when it crosses (see `matching.md`). |
 | `find_order(id)` | #2 → 200 @ 18742 | returns a copy of the resting order, or nothing if the id doesn't correspond to an order. |
@@ -76,6 +77,14 @@
 * Every operation changes the book only through four private helpers: `insert_resting`, `remove_resting`, `reduce_resting` and `partial_fill_resting`. They change storage and never send events. `partial_fill_resting` is the one place a fill is counted: it adds to the order's `executed_qty`, then cuts it like `reduce_resting`. Both a fill in matching and a feed's partial execution go through it, so neither can forget the count.
 * No public operation calls another one, because public operations send events which are specific to them. Calling another operation inside one would emit the wrong event: a modify built from `apply_cancel` would report its removal with reason `Cancelled` instead of `Modified`.
 
+## A feed's reset
+
+* A book builder's copy is only right if it has seen every message since the book was empty. When that chain breaks or starts again, the feed says "start again": a snapshot of the venue's book follows (on joining late, or after lost messages), the venue itself resets, or a replay starts a new day.
+* `apply_clear()` empties `bids_`, `asks_` and `orders_by_id_`, and returns how many orders were resting. Nothing can refuse it, so it has no result enum. A snapshot's orders then arrive as ordinary `apply_add` calls, and their ids are free again.
+* It sends one `BookCleared` event, not one `OrderRemoved` per order: a reset is one fact, and a large book would otherwise send thousands of events for one message. It is sent even when the book was empty, because the reset itself is the news: a listener that lost messages learns it is back in step.
+* The sequence number keeps running (the clear is just the next event), so a listener's gap check needs no special case. The trade id counter and the book's settings stay as they are.
+* It is a feed call only. Removing many traders' orders on purpose (a mass cancel) tells each owner about their own order, so it is a different operation.
+
 ## The end of the trading day
 
 * `expire_orders(next_trading_date)` is not a trader's request. It is the exchange's own end-of-day routine, which knows the market's calendar (weekends, holidays) and names the next trading date. The book only compares dates; it never reads a clock.
@@ -108,7 +117,7 @@
 * `find_order(id)` returns a copy of the order, wrapped in `std::optional`, so a caller can look at it but cannot change the book through it.
 * `queue_ahead(id)` returns `std::optional<Qty>`: `Qty{0}` means that there are no orders ahead of it, i.e., it is the first in the queue. Nothing means the order is not present in the book. If both returned 0, a cancelled order would look like it is the first in the queue, which would mislead the backtester.
 * `depth_at` returns `Qty{0}` for an empty price instead, because for a price, "no orders" and "zero depth" are equivalent.
-* Every operation that changes the book returns its own result enum (`SubmitResult`, `CancelResult`, `ModifyResult`, `ApplyCancelResult`, `ApplyModifyResult`, `ApplyReduceResult`, `ApplyReplaceResult`, `ApplyExecuteResult`), all `[[nodiscard]]`. New rejection reasons will be added as new values in these enums, so the functions' signatures never change. What happened to the book is reported separately, as events sent to a listener (see `events.md`).
+* Every operation that changes the book returns its own result enum (`SubmitResult`, `CancelResult`, `ModifyResult`, `ApplyCancelResult`, `ApplyModifyResult`, `ApplyReduceResult`, `ApplyReplaceResult`, `ApplyExecuteResult`), all `[[nodiscard]]`. The two that cannot be refused, `expire_orders` and `apply_clear`, return how many orders they removed instead. New rejection reasons will be added as new values in these enums, so the functions' signatures never change. What happened to the book is reported separately, as events sent to a listener (see `events.md`).
 
 ## Checking the book's rules
 
@@ -124,6 +133,8 @@
 - Gould, M. D., Porter, M. A., Williams, S., McDonald, M., Fenn, D. J., & Howison, S. D. (2013). *Limit order books*. Quantitative Finance. https://arxiv.org/abs/1012.0349
 - Donadio, S., Ghosh, S., & Rossier, R. (2022). *Developing High-Frequency Trading Systems*. Packt.
 - CME Group. *Order Functionalities*. https://cmegroupclientsite.atlassian.net/wiki/spaces/EPICSANDBOX/pages/457414497/Order+Functionalities
+- CME Group. *MDP 3.0 - Channel Reset*. https://cmegroupclientsite.atlassian.net/wiki/spaces/EPICSANDBOX/pages/457326922
+- Databento. *MBO snapshot*. https://databento.com/docs/conventions/mbo-snapshot
 - CME Group. *Order Qualifiers*. https://cmegroupclientsite.atlassian.net/wiki/spaces/EPICSANDBOX/pages/457574357
 - Eurex. *T7 Release 15.0 Functional Reference, Part 1*.
 - Jane Street Tech Blog (2010). *Making something out of nothing (or, why None is better than NaN and NULL)*. https://blog.janestreet.com/making-something-out-of-nothing-or-why-none-is-better-than-nan-and-null/

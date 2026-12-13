@@ -5,6 +5,7 @@
 * After every call that changes it, the book reports what changed as events, sent to one listener. The caller still gets the call's result enum (for example `CancelResult::Cancelled`); the listener gets the facts of what changed.
 * Events describe changes to the book, not the calls that caused them: a modify that loses its place is reported as a removal and then an addition in this exact order.
 * Everything a listener needs is in the event, so it never has to query the book again.
+* `BookCleared` is a book change too: a listener that keeps its own copy of the book (a depth mirror) empties it.
 * Besides book changes there are two other kinds: a `Trade`, and lifecycle events (`OrderAccepted`, `OrderModified`, `OrderEnded`), which describe what happened to a trader's order rather than to the book. A depth mirror reads only the book changes.
 * Each quantity field is named after what it holds: `open_qty` is what is (or was) open in the book, `total_qty` is what the trader asked for in all, and `unfilled_qty` is what an order that ended never traded (see "Three quantities of an order" in `matching.md`).
 
@@ -16,6 +17,7 @@
 | `OrderReduced` | an order's open quantity goes down and it keeps its place: a partial `apply_reduce`, a modify to a smaller quantity at the same price, or a partial fill | `seq, id, side, price, open_qty, by, reason, last`: `open_qty` is what remains after the cut, `by` is what was taken off |
 | `OrderRemoved` | an order leaves the book: `cancel_order` or `apply_cancel`, an `apply_reduce` that takes all of it, a maker or an execution that uses it up, a modify that cancels it, the first half of a modify that loses its place or of a replace, and `expire_orders` for each order it expires | `seq, id, side, price, open_qty, reason, last`: `open_qty` is what was still open when it left |
 | `OrderRejected` | at every place and inside every operation, where validity is violated | `seq, operation, id, reason, last` |
+| `BookCleared` | `apply_clear` empties the book, even when it was already empty | `seq, last`: one event for the whole book, with `last = true`; no `OrderRemoved` is sent per order |
 
 ## Trades and lifecycle events
 
@@ -35,7 +37,7 @@
 * `OrderRejected` has no side or price because the rejected call's id may not be in the book at all (for example, cancelling an unknown id).
 * Its `id` is always the order the call was about, even when it is not in the book; for `apply_replace` it is the old id, because that is the order the feed asked to change.
 * Its `reason` is a `std::variant` of the nine result enums (`SubmitResult`, `CancelResult`, `ModifyResult`, `ApplyAddResult`, `ApplyCancelResult`, `ApplyModifyResult`, `ApplyReduceResult`, `ApplyReplaceResult` and `ApplyExecuteResult`), holding the exact value the rejected call returned, so no list of reasons is repeated.
-* `BookEvent` is a `std::variant` of the eight events, for code that forwards a common event type object. It is trivially copyable and fits one 64-byte cache line, so it can be copied into a queue slot as it is. The largest events (`Trade`, `OrderReduced`, `OrderModified` and `OrderAccepted`) are 56 bytes. The optional price of `OrderAccepted` and `OrderModified` takes 16 bytes, so their one-byte fields (`side`, `order_type`, `last`, and `time_in_force` in `OrderAccepted`) come last, which keeps each at 56. `OrderAccepted`'s 4-byte `expire_date` comes after `last`, in what was padding; placed before `last`, padding would make it 64.
+* `BookEvent` is a `std::variant` of the nine events, for code that forwards a common event type object. It is trivially copyable and fits one 64-byte cache line, so it can be copied into a queue slot as it is. The largest events (`Trade`, `OrderReduced`, `OrderModified` and `OrderAccepted`) are 56 bytes. The optional price of `OrderAccepted` and `OrderModified` takes 16 bytes, so their one-byte fields (`side`, `order_type`, `last`, and `time_in_force` in `OrderAccepted`) come last, which keeps each at 56. `OrderAccepted`'s 4-byte `expire_date` comes after `last`, in what was padding; placed before `last`, padding would make it 64.
 
 ## Sequence numbers and the end of a call
 
@@ -52,7 +54,7 @@
 
 ## The listener
 
-* `OrderBookListener` has eight virtual functions (one per event) with empty default bodies, so a listener overrides only the events it needs.
+* `OrderBookListener` has nine virtual functions (one per event) with empty default bodies, so a listener overrides only the events it needs.
 * The book takes its listener in the constructor and keeps a pointer that is never null: `OrderBook()` uses a shared, stateless `NullListener`, so the book never checks for a missing listener.
 * Each book has exactly one listener, for its whole life. Fan-out to several consumers is the listener's job (or happens after a queue, on another thread), not the book's.
 * Calls go through a virtual function, which costs one indirect call per event. `final` on a concrete listener only helps code that holds that concrete type; the book holds an `OrderBookListener*`, so its calls stay virtual.
