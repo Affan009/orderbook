@@ -13,6 +13,7 @@
 | `apply_add(id, side, price, open_qty, time)` | Alice: buy 100 @ 18742 | adds an order with the given parameters to the back of its price level queue in the order book. It rejects the id `no_order_id`, the side `Side::None`, a duplicate order id and zero quantity. |
 | `best_bid()` / `best_ask()` | → 18742 / 18745 | returns the best price for that side, or nothing if that side is empty. |
 | `depth_at(side, price)` | buy @ 18742 → 300 | returns the depth (total resting quantity) of the given side on the given price level. It returns 0 qty if no orders rest at that price. |
+| `top_levels(side, out)` | buy, 2 rows → 18742 × 300 (2 orders), 18740 × 50 (1 order) | writes the best levels of the side into the caller's buffer, best price first, and returns the rows it wrote (see "Queries and results"). |
 | `apply_cancel(id)` | cancel #1 | removes an order from its queue, and subtracts from that price level's depth. It erases the level if it becomes empty. It rejects unknown order ids. |
 | `cancel_order(id)` | trader cancels #1 | the trader's cancel: the same effect as `apply_cancel`. |
 | `apply_modify(id, price, open_qty, time)` | #1 to 60 @ 18742 | modifies the order's price and open quantity which may result in changing its priority. A smaller quantity at the same price (or no change at all) keeps its place and arrival time; any other change sends it to the back of the queue with time. It rejects unknown order ids and zero quantity. |
@@ -117,6 +118,14 @@
 * `find_order(id)` returns a copy of the order, wrapped in `std::optional`, so a caller can look at it but cannot change the book through it.
 * `queue_ahead(id)` returns `std::optional<Qty>`: `Qty{0}` means that there are no orders ahead of it, i.e., it is the first in the queue. Nothing means the order is not present in the book. If both returned 0, a cancelled order would look like it is the first in the queue, which would mislead the backtester.
 * `depth_at` returns `Qty{0}` for an empty price instead, because for a price, "no orders" and "zero depth" are equivalent.
+* `top_levels(side, out)` writes one `DepthLevel` row per level (price, depth and number of orders) into `out`, a buffer the caller owns, and returns the rows it wrote as a read-only `std::span`. The buffer's size is how many levels the caller wants.
+* The caller passes the buffer instead of getting a new `std::vector` back, because a caller may ask after every change to the book, and a new vector would allocate memory on every call. One buffer is reused instead.
+* It returns the written rows rather than a count, so a caller cannot read past them into old rows left in the buffer. A `std::span` is a pointer and a length, so it costs the same as a count.
+* When the side has fewer levels than the buffer holds, the rows after the written ones are left untouched. Filling empty rows, as a file format may want, is the caller's job, because each format fills them differently.
+* It reads one side per call. A format that mixes both sides (ask 1, bid 1, ask 2, ...) is built by the caller from two calls.
+* Each row carries the number of orders as well as the depth, because 300 from one order and 300 from thirty orders are different situations for a trader.
+* `DepthLevel` is a copy, not the `Level` itself: a `Level` does not store its own price (the price is its key in `bids_` or `asks_`), and callers outside the book should not depend on how a level is stored.
+* `top_levels` and `depth_at` assert that the side is not `Side::None`: no order ever rests there, so asking for it is a caller's bug rather than an input to handle.
 * Every operation that changes the book returns its own result enum (`SubmitResult`, `CancelResult`, `ModifyResult`, `ApplyCancelResult`, `ApplyModifyResult`, `ApplyReduceResult`, `ApplyReplaceResult`, `ApplyExecuteResult`), all `[[nodiscard]]`. The two that cannot be refused, `expire_orders` and `apply_clear`, return how many orders they removed instead. New rejection reasons will be added as new values in these enums, so the functions' signatures never change. What happened to the book is reported separately, as events sent to a listener (see `events.md`).
 
 ## Checking the book's rules
