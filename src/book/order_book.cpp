@@ -3,6 +3,7 @@
 #include <limits>
 #include <optional>
 #include <ostream>
+#include <span>
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
@@ -667,7 +668,7 @@ std::size_t OrderBook::expire_orders(core::MarketDate next_trading_date) {
 
 std::size_t OrderBook::apply_clear() {
     assert(!in_callback_ && "Listener must not call back into the order book");
-    
+
     const std::size_t cleared_count = orders_by_id_.size();
     orders_by_id_.clear();
     bids_.clear();
@@ -682,7 +683,9 @@ bool OrderBook::is_crossed() const {
     return bid.has_value() && ask.has_value() && *bid >= *ask;
 }
 
-bool OrderBook::can_fill(core::Side side, std::optional<core::Price> limit, core::Qty needed) const {
+bool OrderBook::can_fill(
+    core::Side side, std::optional<core::Price> limit, core::Qty needed
+) const {
     if (side == core::Side::Buy) {
         for (const auto& [ask_price, level] : asks_) {
             if (limit.has_value() && ask_price > *limit) break;
@@ -760,6 +763,8 @@ std::optional<core::Price> OrderBook::best_ask() const {
 }
 
 core::Qty OrderBook::depth_at(core::Side side, core::Price price) const {
+    assert(side != core::Side::None && "Side must be Buy or Sell");
+
     if (side == core::Side::Buy) {
         const auto level_it = bids_.find(price);
         if (level_it == bids_.end()) return core::Qty{0};
@@ -768,6 +773,37 @@ core::Qty OrderBook::depth_at(core::Side side, core::Price price) const {
     const auto level_it = asks_.find(price);
     if (level_it == asks_.end()) return core::Qty{0};
     return level_it->second.depth();
+}
+
+std::span<const DepthLevel> OrderBook::top_levels(
+    core::Side side, std::span<DepthLevel> out
+) const {
+    assert(side != core::Side::None && "Side must be Buy or Sell");
+
+    std::size_t written{0};
+
+    // bids_ and asks_ are different map types, so each side needs its own loop.
+    if (side == core::Side::Buy) {
+        for (const auto& [price, level] : bids_) {
+            if (written == out.size()) break;
+
+            out[written] = DepthLevel{.price = price,
+                                      .qty = level.depth(),
+                                      .order_count = level.order_count()};
+            ++written;
+        }
+    } else {
+        for (const auto& [price, level] : asks_) {
+            if (written == out.size()) break;
+
+            out[written] = DepthLevel{.price = price,
+                                      .qty = level.depth(),
+                                      .order_count = level.order_count()};
+            ++written;
+        }
+    }
+
+    return out.first(written);
 }
 
 void OrderBook::print_book(std::ostream& out) const {

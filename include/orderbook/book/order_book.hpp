@@ -1,10 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 #include <functional>
 #include <iosfwd>
 #include <map>
 #include <optional>
+#include <span>
 #include <unordered_map>
 
 #include "orderbook/book/level.hpp"
@@ -48,6 +50,16 @@ struct ModifyRequest {
 // no limit.
 struct BookConfig {
     std::optional<core::PriceDelta> protection_band;
+};
+
+// One price level as seen from outside the book: a copy of its price, depth and number of
+// orders, taken when top_levels is called.
+struct DepthLevel {
+    core::Price price;
+    core::Qty qty;
+    std::size_t order_count;
+
+    bool operator==(const DepthLevel&) const = default;
 };
 
 // Orderbook structure that collects and sorts bids and asks according to price level.
@@ -113,6 +125,11 @@ public:
     std::optional<core::Price> best_bid() const;
     std::optional<core::Price> best_ask() const;
     core::Qty depth_at(core::Side side, core::Price price) const;
+    // Writes the best levels of one side into the caller's buffer, best price first, and returns
+    // the rows it wrote. Writes at most out.size() rows; rows after those are left untouched.
+    [[nodiscard]] std::span<const DepthLevel> top_levels(
+        core::Side side, std::span<DepthLevel> out
+    ) const;
     void print_book(std::ostream& out) const;
     [[nodiscard]] std::optional<InvariantViolation> check_invariants() const;
 
@@ -160,7 +177,9 @@ private:
 
     // Reads only: whether the other side holds at least `needed` at prices equal to or better
     // than `limit`, counting level totals from the best. A FOK uses it before any trade.
-    bool can_fill(core::Side side, std::optional<core::Price> limit, core::Qty needed) const;
+    bool can_fill(
+        core::Side side, std::optional<core::Price> limit, core::Qty needed
+    ) const;
 
     // The furthest price a market order from `taker_side` may trade at: the best opposite price
     // plus the band for a buy, minus it for a sell, clamped at the largest or smallest Price.

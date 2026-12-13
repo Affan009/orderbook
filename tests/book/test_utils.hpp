@@ -99,6 +99,10 @@ inline void PrintTo(const OrderModified& e, std::ostream* os) {
         << " arrival_ns=" << e.arrival_time.time_since_epoch().count() << " last=" << e.last
         << "}";
 }
+inline void PrintTo(const DepthLevel& row, std::ostream* os) {
+    *os << "Level{price=" << row.price.value() << " qty=" << row.qty.value()
+        << " orders=" << row.order_count << "}";
+}
 inline void PrintTo(const BookCleared& e, std::ostream* os) {
     *os << "Cleared{seq=" << e.seq.value() << " last=" << e.last << "}";
 }
