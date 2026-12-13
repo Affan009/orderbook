@@ -19,6 +19,7 @@ public:
     virtual void on_accepted(const OrderAccepted&) noexcept {}
     virtual void on_ended(const OrderEnded&) noexcept {}
     virtual void on_modified(const OrderModified&) noexcept {}
+    virtual void on_cleared(const BookCleared&) noexcept {}
 };
 
 // The default listener: ignores everything.

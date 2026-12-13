@@ -102,6 +102,9 @@ public:
         std::optional<core::Price> price,
         bool printable
     );
+    // Empties the book when a feed says "start again"; returns how many orders it removed.
+    // seq and trade ids keep running.
+    [[nodiscard]] std::size_t apply_clear();
 
     [[nodiscard]] bool is_crossed() const;
 

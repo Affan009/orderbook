@@ -139,10 +139,19 @@ struct OrderModified {
     bool operator==(const OrderModified&) const = default;
 };
 
+// The book was emptied at a feed's request (a snapshot follows, the venue reset, or a new day).
+// One event, sent even when the book was already empty; no OrderRemoved is sent per order.
+struct BookCleared {
+    core::SeqNum seq;
+    bool last;
+
+    bool operator==(const BookCleared&) const = default;
+};
+
 // Any one of the events: for code that keeps or forwards a single stream of them.
 using BookEvent = std::variant<
     OrderAdded, OrderReduced, OrderRemoved, OrderRejected,
-    Trade, OrderAccepted, OrderEnded, OrderModified
+    Trade, OrderAccepted, OrderEnded, OrderModified, BookCleared
 >;
 
 } // namespace orderbook::book

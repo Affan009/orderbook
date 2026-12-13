@@ -99,6 +99,9 @@ inline void PrintTo(const OrderModified& e, std::ostream* os) {
         << " arrival_ns=" << e.arrival_time.time_since_epoch().count() << " last=" << e.last
         << "}";
 }
+inline void PrintTo(const BookCleared& e, std::ostream* os) {
+    *os << "Cleared{seq=" << e.seq.value() << " last=" << e.last << "}";
+}
 // Results print by name, so a failed result check reads "Rested vs Filled", not two numbers.
 inline void PrintTo(SubmitResult r, std::ostream* os) {
     switch (r) {
@@ -158,6 +161,7 @@ public:
     using OrderAccepted = orderbook::book::OrderAccepted;
     using OrderEnded = orderbook::book::OrderEnded;
     using OrderModified = orderbook::book::OrderModified;
+    using BookCleared = orderbook::book::BookCleared;
 
     void on_added(const OrderAdded& e) noexcept override { events.emplace_back(e); }
     void on_reduced(const OrderReduced& e) noexcept override { events.emplace_back(e); }
@@ -167,6 +171,7 @@ public:
     void on_accepted(const OrderAccepted& e) noexcept override { events.emplace_back(e); }
     void on_ended(const OrderEnded& e) noexcept override { events.emplace_back(e); }
     void on_modified(const OrderModified& e) noexcept override { events.emplace_back(e); }
+    void on_cleared(const BookCleared& e) noexcept override { events.emplace_back(e); }
 
     std::vector<orderbook::book::BookEvent> events;
 };

@@ -41,6 +41,8 @@ void OrderBook::send(const Event& event) {
         listener_->on_ended(event);
     } else if constexpr (std::is_same_v<Event, OrderModified>) {
         listener_->on_modified(event);
+    } else if constexpr (std::is_same_v<Event, BookCleared>) {
+        listener_->on_cleared(event);
     } else {
         static_assert(std::is_same_v<Event, OrderRejected>, "send: unknown event type");
         listener_->on_rejected(event);
@@ -661,6 +663,17 @@ std::size_t OrderBook::expire_orders(core::MarketDate next_trading_date) {
     }
 
     return expired_count;
+}
+
+std::size_t OrderBook::apply_clear() {
+    assert(!in_callback_ && "Listener must not call back into the order book");
+    
+    const std::size_t cleared_count = orders_by_id_.size();
+    orders_by_id_.clear();
+    bids_.clear();
+    asks_.clear();
+    send(BookCleared{.seq = core::SeqNum{next_seq_++}, .last = true});
+    return cleared_count;
 }
 
 bool OrderBook::is_crossed() const {
