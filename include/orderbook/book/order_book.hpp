@@ -67,6 +67,11 @@ public:
     [[nodiscard]] CancelResult cancel_order(core::OrderId id);
     [[nodiscard]] ModifyResult modify_order(const ModifyRequest& request);
 
+    // Venue call: the exchange's end-of-day routine, never a trader's request.
+    // Removes every resting GFD order and every GTD order dated before next_trading_date, in
+    // book order (bids then asks, best price first, oldest first); returns how many it removed.
+    [[nodiscard]] std::size_t expire_orders(core::MarketDate next_trading_date);
+
     // Feed calls: copy what a feed reported; these never trade.
     [[nodiscard]] ApplyAddResult apply_add(
         core::OrderId id,

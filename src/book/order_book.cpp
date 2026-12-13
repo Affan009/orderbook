@@ -5,6 +5,7 @@
 #include <ostream>
 #include <stdexcept>
 #include <type_traits>
+#include <vector>
 
 #include "orderbook/book/order_book.hpp"
 
@@ -618,6 +619,48 @@ ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
     assert(!is_crossed() && "Book must be uncrossed");
 
     return ModifyResult::Filled;
+}
+
+std::size_t OrderBook::expire_orders(core::MarketDate next_trading_date) {
+    assert(!in_callback_ && "Listener must not call back into the order book");
+    assert(next_trading_date.ok() && "The next trading date must be a real date");
+
+    // Pass 1 only collects ids: removing while walking could erase the level being walked.
+    // Pass 2 removes them in that (book) order; only the final event is marked last.
+    std::vector<core::OrderId> orders_to_expire;
+
+    for (const auto& [price, level] : bids_) {
+        for (const Order& order : level) {
+            if (order.time_in_force == TimeInForce::GFD ||
+                (order.time_in_force == TimeInForce::GTD &&
+                 order.expire_date < next_trading_date)) {
+                orders_to_expire.push_back(order.id);
+            }
+        }
+    }
+
+    for (const auto& [price, level] : asks_) {
+        for (const Order& order : level) {
+            if (order.time_in_force == TimeInForce::GFD ||
+                (order.time_in_force == TimeInForce::GTD &&
+                 order.expire_date < next_trading_date)) {
+                orders_to_expire.push_back(order.id);
+            }
+        }
+    }
+
+    const std::size_t expired_count = orders_to_expire.size();
+    for (std::size_t i = 0; i < expired_count; ++i) {
+        const auto map_it = orders_by_id_.find(orders_to_expire[i]);
+        const Order removed = remove_resting(map_it->second);
+        send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
+                          .side = removed.side, .price = removed.price,
+                          .open_qty = removed.open_qty,
+                          .reason = RemoveReason::Expired,
+                          .last = (i + 1 == expired_count)});
+    }
+
+    return expired_count;
 }
 
 bool OrderBook::is_crossed() const {

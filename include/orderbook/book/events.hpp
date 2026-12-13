@@ -11,7 +11,10 @@
 namespace orderbook::book {
 
 // Tells the reason an order was removed.
-enum class RemoveReason : std::uint8_t { Cancelled, Modified, Reduced, Replaced, Filled };
+enum class RemoveReason : std::uint8_t {
+    Cancelled, Modified, Reduced,
+    Replaced, Filled, Expired
+};
 
 // Tells the reason an order's quantity was reduced.
 enum class ReduceReason : std::uint8_t { Reduced, Modified, Filled };
