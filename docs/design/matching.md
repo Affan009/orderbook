@@ -60,17 +60,26 @@
 
 ## Time in force
 
-* `time_in_force` says how long an order may wait for a match. A request that does not set it is `GTC`, so a request written before it existed behaves as it did.
+* `time_in_force` says how long an order may wait for a match. A request that does not set it is `GFD`, as at most venues (FIX reads a missing time in force as Day). So an order nobody gave a lifetime ends with the trading day, instead of resting for days without anyone meaning it to.
 
 | `TimeInForce` | What happens to the order |
 |---|---|
 | `GTC` (good till cancelled) | trades what it can; the rest rests until it trades or is cancelled |
+| `GFD` (good for day) | as `GTC`, but the rest expires at the end of the trading day |
+| `GTD` (good till date) | as `GTC`, but the rest expires at the end of its `expire_date` |
 | `IOC` (immediate or cancel) | trades what it can right now; the rest is cancelled and never rests |
 | `FOK` (fill or kill) | trades all of it right now, or nothing at all |
 
 * An IOC or FOK with something left is not rejected: the request was valid, so it was accepted, and it ends with `OrderEnded`. The result is `Cancelled`, and its id is free again.
 * The end reason names the cause and `unfilled_qty` gives the amount: `NoLiquidity` when an IOC finds nothing more within its limit (or a market order finds the other side empty), `InsufficientQty` when a FOK finds too little within its limit and trades nothing, `ProtectionLimit` when a market order stops at the book's protection limit with orders left beyond it.
-* Only `GTC` limit orders rest, so a resting `Order` has no time-in-force or order-type field (see `book.md`).
+* Only `GTC`, `GFD` and `GTD` limit orders rest. A resting `Order` keeps its time in force and expire date, and has no order-type field (see `book.md`). Expiry itself is described in "The end of the trading day" in `book.md`.
+
+### The expire date
+
+* `OrderRequest` has an `expire_date`, a `MarketDate` (see `core.md`), which is `no_market_date` unless the order is `GTD`. It is a date, not a time: a `GTD` order lives until the end of that trading day.
+* Three checks keep the date and the time in force in agreement, after the request's other checks and in this order: a `GTD` request without a date is refused (`MissingExpireDate`); a date on any other time in force is refused (`DateWithoutGtd`); a `GTD` date that is not a real date, like 30 February, is refused (`InvalidExpireDate`). The first comes before the third, so an empty date reads as missing, not invalid.
+* The book does not check that a date is in the future: it has no clock. That is the exchange's check, before the request reaches the book.
+* `OrderAccepted` reports the date with the rest of the request.
 
 ### The FOK check
 
@@ -94,7 +103,7 @@
 
 ## `submit_order` step by step
 
-* **Check** the request: an id of `no_order_id`, a side of `Side::None`, zero quantity, an id that is already in the book, a limit order without a price and a market order with one are refused. A refused request sends only `OrderRejected` and changes nothing; every check runs before anything is changed, so a request never trades and is then rejected.
+* **Check** the request: an id of `no_order_id`, a side of `Side::None`, zero quantity, an id that is already in the book, a limit order without a price, a market order with one, and an expire date that does not fit the time in force are refused. A refused request sends only `OrderRejected` and changes nothing; every check runs before anything is changed, so a request never trades and is then rejected.
 * **Accept**: `OrderAccepted` reports the whole request as it was sent, with its order type and time in force.
 * **Work out the limit**: a limit order's own price, or a market order's protection limit (empty when the book has no band).
 * **Check a FOK**: if `can_fill` says the book cannot fill it, the order ends here (`OrderEnded`, reason `InsufficientQty`) and nothing trades.
@@ -107,7 +116,7 @@
 | `PartiallyFilled` | some traded, the rest rests |
 | `Filled` | all of it traded; nothing rests |
 | `Cancelled` | an IOC or a market order with something left, or a FOK the book could not fill; what did not trade is cancelled |
-| `InvalidOrderId`, `InvalidSide`, `DuplicateOrderId`, `ZeroQuantity`, `MarketWithPrice`, `MissingPrice` | refused before any change |
+| `InvalidOrderId`, `InvalidSide`, `DuplicateOrderId`, `ZeroQuantity`, `MarketWithPrice`, `MissingPrice`, `MissingExpireDate`, `DateWithoutGtd`, `InvalidExpireDate` | refused before any change |
 
 ## The events of a sweep
 
@@ -163,6 +172,7 @@
   * as an open quantity it would have left 7 open, on top of the 4 sold: 11 in all, which the trader never wanted.
 * The same rule read as a change: the modify moves the order by the difference between the new total and the old one. 10 → 7 is 3 fewer, so 6 open becomes 3. Both readings give the same answer every time, because the old total is the old executed plus the old open.
 * When the new total is at or below what has already traded, everything the trader wanted has traded: the rest of the order is cancelled.
+* A modify never changes the time in force or the expire date: the order keeps both, whether it keeps its place or loses it. To change them, the trader cancels the order and submits a new one, with a new id and a new place in the queue.
 * A total of 0 is still refused (`ZeroQuantity`), not taken as a cancel. Venues differ here: Nasdaq OUCH reads a 0 as "cancel what is left". This book has `cancel_order` for that, so a 0 is treated as a mistake.
 
 ### A modify to a market order
@@ -263,6 +273,12 @@
 * The limit measured from the order's own side (Eurex): it needs a fallback when that side is empty, while the best opposite price is the price the order trades against first (CME, Cboe).
 * A limit worked out again as levels empty: it would move with the sweep and stop nothing.
 * The band as a `Price`: a distance would pass as a price level. As a plain integer, it would mix with any number.
+* `GTC` as the default time in force: an order nobody gave a lifetime would rest for good. `GFD` ends it with the day.
+* The expire date as `std::optional`: its flag only repeats "is it `GTD`", and it does not fit in `OrderAccepted` (see `core.md`).
+* A modify that changes the time in force or the expire date: it only helps an order keep its place across days, and the venues that allow it differ on whether a longer date keeps the place. Cancel and submit does the same with no new rules.
+* Expiry by a clock inside the book: a replay would expire orders at different points each time it runs. The caller names the date instead.
+* A list of deadlines checked on every call: right for orders that expire during the day, but for one end-of-day call it adds work to every add, cancel and fill.
+* A separate "unknown" time in force for a feed's orders: nothing in the book would treat it differently from `GTC`.
 * The band checked at each call site before working out the limit: it reads as "only with a band", but the rule would be written in both `submit_order` and `modify_order`, and the helper would break if called without one.
 
 ## References
@@ -271,6 +287,8 @@
 - Ghosh, S. (2023). *Building Low Latency Applications with C++*. Packt. https://github.com/PacktPublishing/Building-Low-Latency-Applications-with-CPP
 - CME Group. *CME Globex Matching Algorithm Steps*. https://cmegroupclientsite.atlassian.net/wiki/spaces/EPICSANDBOX/pages/457218521
 - CME Group. *Order Functionalities*. https://cmegroupclientsite.atlassian.net/wiki/spaces/EPICSANDBOX/pages/457414497/Order+Functionalities
+- CME Group. *Order Qualifiers*. https://cmegroupclientsite.atlassian.net/wiki/spaces/EPICSANDBOX/pages/457574357
+- Eurex. *T7 Release 15.0 Functional Reference, Part 1*.
 - Nasdaq. *OUCH 5.0 Specification*. https://www.nasdaqtrader.com/content/technicalsupport/specifications/TradingProducts/OUCH5.0.pdf
 - Nasdaq. *TotalView-ITCH 5.0 Specification*. https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHSpecification.pdf
 - Cboe. *Cboe Titanium U.S. Options BOE Specification*. https://www.cboe.com/document/tech-spec/content/technical-specifications/cboe-titanium-u.s.-options-boe-specification

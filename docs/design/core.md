@@ -60,6 +60,13 @@ using Price = StrongType<struct PriceTag>;
 * It is measured in nanoseconds so that timestamps are finer and price-time priority can work effectively with less collisions.
 * **NOTE**: The timestamp will be provided to the orderbook (by the exchange or from outside, not by the trader ever!), so that it doesn't read the system clock and it is easier to replay events (which makes the test deterministic, important for random testing later).
 
+## Market dates
+
+* A `MarketDate` is a date in the market's own calendar, an alias for `std::chrono::year_month_day` (4 bytes: year, month and day). It is named after FIX's `LocalMktDate`, the type FIX gives every order date (expire date, trade date).
+* It is never worked out from a `Timestamp`: a `Timestamp` is UTC, and a trading day that ends in the evening local time is already the next day in UTC. The caller, who knows the market's calendar, provides it.
+* `no_market_date` is `MarketDate{}` (year 0, month 0, day 0) and means "no date". It is never a real date: `ok()` is false for it, as it is for an impossible date like 30 February.
+* **Why a plain date and not `std::optional`?** The type already has a value that is never real, so the optional's flag would add nothing. It would also cost 2 bytes more, which does not fit in `OrderAccepted` (see `events.md`). A price stays optional because any number can be a real price.
+
 ## Instrument
 
 * An Instrument holds the symbol, tick size and lot size of an instrument/asset.
@@ -76,4 +83,6 @@ using Price = StrongType<struct PriceTag>;
 - Boccara, J. (2016). *Strong types for strong interfaces*. Fluent C++. https://www.fluentcpp.com/2016/12/08/strong-types-for-strong-interfaces/
 - cppreference. *std::chrono::time_point* and *std::chrono::duration*. https://en.cppreference.com/w/cpp/chrono/time_point · https://en.cppreference.com/w/cpp/chrono/duration
 - CME Group. *MDP 3.0 – CME Globex Pricing*. https://cmegroupclientsite.atlassian.net/wiki/spaces/EPICSANDBOX/pages/457225869/MDP+3.0+-+CME+Globex+Pricing
+- cppreference. *std::chrono::year_month_day*. https://en.cppreference.com/w/cpp/chrono/year_month_day
+- FIX Trading Community. *FIX 4.4 Orchestra* (the `LocalMktDate` datatype). https://github.com/FIXTradingCommunity/orchestrations
 - CME Group. *MDP 3.0 – SBE Decoding Example*. https://cmegroupclientsite.atlassian.net/wiki/display/EPICSANDBOX/MDP+3.0+-+SBE+Decoding+Example

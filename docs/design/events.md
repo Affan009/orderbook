@@ -14,7 +14,7 @@
 |---|---|---|
 | `OrderAdded` | an order joins the book: `apply_add`, what is left of a submit or a crossing modify, and the second half of a modify that loses its place or of a replace | `seq, id, side, price, open_qty, last` |
 | `OrderReduced` | an order's open quantity goes down and it keeps its place: a partial `apply_reduce`, a modify to a smaller quantity at the same price, or a partial fill | `seq, id, side, price, open_qty, by, reason, last`: `open_qty` is what remains after the cut, `by` is what was taken off |
-| `OrderRemoved` | an order leaves the book: `cancel_order` or `apply_cancel`, an `apply_reduce` that takes all of it, a maker or an execution that uses it up, a modify that cancels it, and the first half of a modify that loses its place or of a replace | `seq, id, side, price, open_qty, reason, last`: `open_qty` is what was still open when it left |
+| `OrderRemoved` | an order leaves the book: `cancel_order` or `apply_cancel`, an `apply_reduce` that takes all of it, a maker or an execution that uses it up, a modify that cancels it, the first half of a modify that loses its place or of a replace, and `expire_orders` for each order it expires | `seq, id, side, price, open_qty, reason, last`: `open_qty` is what was still open when it left |
 | `OrderRejected` | at every place and inside every operation, where validity is violated | `seq, operation, id, reason, last` |
 
 ## Trades and lifecycle events
@@ -22,7 +22,7 @@
 | Event | Sent when | Fields |
 |---|---|---|
 | `Trade` | two orders trade: a taker with one maker, during `submit_order` or a crossing `modify_order`; or a feed's printable execution, in `apply_execute` | `seq, trade_id, maker_id, taker_id, price, qty, aggressor, last`: `price` is the price the trade happened at, `aggressor` is the taker's side |
-| `OrderAccepted` | `submit_order` accepts a request, before any matching | `seq, id, price, total_qty, arrival_time, side, order_type, time_in_force, last`: the whole request as it was sent; `price` is empty for a market order |
+| `OrderAccepted` | `submit_order` accepts a request, before any matching | `seq, id, price, total_qty, arrival_time, side, order_type, time_in_force, last, expire_date`: the whole request as it was sent; `price` is empty for a market order, and `expire_date` is `no_market_date` unless the order is `GTD` |
 | `OrderModified` | `modify_order` accepts a request, before any change | `seq, id, price, open_qty, arrival_time, side, order_type, last`: the new price (empty for a modify to a market order), the quantity open after the modify (the new total minus what traded), and the new order type |
 | `OrderEnded` | an accepted order finishes without resting: it was fully filled (by a submit or a crossing modify), or it was an IOC, a FOK, a market order or a modify to a market order whose rest was cancelled | `seq, id, unfilled_qty, reason, last`: `unfilled_qty` is 0 when filled, otherwise what was cancelled |
 
@@ -30,18 +30,18 @@
 * `trade_id` is a `TradeId`, a strong type separate from `OrderId` and `seq`, because `seq` numbers events, not trades. The book numbers its own trades 1, 2, 3, … in the order they happen; a feed's trade keeps the venue's number.
 * A feed never says who the taker was, so `taker_id` is then `no_order_id`, and `aggressor` is the side opposite the resting order.
 
-* `RemoveReason` (`Cancelled`, `Modified`, `Reduced`, `Replaced`, `Filled`) exists so that a listener facing a client, such as an exchange gateway, can tell a cancel from a modify, instead of telling the client "your order was cancelled" after a modify.
+* `RemoveReason` (`Cancelled`, `Modified`, `Reduced`, `Replaced`, `Filled`, `Expired`) exists so that a listener facing a client, such as an exchange gateway, can tell a cancel from a modify, instead of telling the client "your order was cancelled" after a modify.
 * `ReduceReason` (`Reduced`, `Modified`, `Filled`) does the same for an order that keeps its place, and `EndReason` (`Filled`, `NoLiquidity`, `InsufficientQty`, `ProtectionLimit`) for an order that ends without resting: `NoLiquidity` when the rest of an IOC or a market order is cancelled because nothing more could trade within its limit, `InsufficientQty` when a FOK traded nothing because the book held too little within its limit, `ProtectionLimit` when a market order stopped at the book's protection limit with orders left beyond it.
 * `OrderRejected` has no side or price because the rejected call's id may not be in the book at all (for example, cancelling an unknown id).
 * Its `id` is always the order the call was about, even when it is not in the book; for `apply_replace` it is the old id, because that is the order the feed asked to change.
 * Its `reason` is a `std::variant` of the nine result enums (`SubmitResult`, `CancelResult`, `ModifyResult`, `ApplyAddResult`, `ApplyCancelResult`, `ApplyModifyResult`, `ApplyReduceResult`, `ApplyReplaceResult` and `ApplyExecuteResult`), holding the exact value the rejected call returned, so no list of reasons is repeated.
-* `BookEvent` is a `std::variant` of the eight events, for code that forwards a common event type object. It is trivially copyable and fits one 64-byte cache line, so it can be copied into a queue slot as it is. The largest events (`Trade`, `OrderReduced`, `OrderModified` and `OrderAccepted`) are 56 bytes. The optional price of `OrderAccepted` and `OrderModified` takes 16 bytes, so their one-byte fields (`side`, `order_type`, `last`, and `time_in_force` in `OrderAccepted`) come last, which keeps each at 56.
+* `BookEvent` is a `std::variant` of the eight events, for code that forwards a common event type object. It is trivially copyable and fits one 64-byte cache line, so it can be copied into a queue slot as it is. The largest events (`Trade`, `OrderReduced`, `OrderModified` and `OrderAccepted`) are 56 bytes. The optional price of `OrderAccepted` and `OrderModified` takes 16 bytes, so their one-byte fields (`side`, `order_type`, `last`, and `time_in_force` in `OrderAccepted`) come last, which keeps each at 56. `OrderAccepted`'s 4-byte `expire_date` comes after `last`, in what was padding; placed before `last`, padding would make it 64.
 
 ## Sequence numbers and the end of a call
 
 * `seq` is a `SeqNum`, a strong type from `core`, so it doesn't mix up with other integral types or strong types (like `OrderId` or `Price`). It starts at `1` and grows by one for every event, including rejections, so a listener can check for lost events.
 * `last` is true only on the final event emitted by an operation. A reader across a queue knows the book is consistent only after the message with `last = true` is received (the same idea as Databento's `F_LAST`).
-* Events sent with `last = false` today: `OrderRemoved` with reason `Modified` inside `apply_modify`, `OrderRemoved` with reason `Replaced` inside `apply_replace`, the `Trade` of a printable `apply_execute`, every event of a `submit_order` before its final `OrderAdded` or `OrderEnded`, and every event of a `modify_order` before its last one.
+* Events sent with `last = false` today: `OrderRemoved` with reason `Modified` inside `apply_modify`, `OrderRemoved` with reason `Replaced` inside `apply_replace`, the `Trade` of a printable `apply_execute`, every event of a `submit_order` before its final `OrderAdded` or `OrderEnded`, every event of a `modify_order` before its last one, and every `OrderRemoved` of an `expire_orders` before its last one.
 
 ## Rules
 
