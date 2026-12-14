@@ -15,7 +15,7 @@
 | Arrival time/Timestamp | 09:30:00.000123 | A type from `<chrono>` | A timestamp used for priority determination on same price |
 
 * The instrument symbol itself (say AAPL) would be stored on the orderbook level, not on the order level. It is because an orderbook would contain orders for a single instrument.
-* The identity of the trader who sent the order is not relevant to the functioning of the orderbook, so it isn't stored either.
+* The identity of the trader who sent the order is not relevant to the functioning of the orderbook, so it isn't stored either. The firm is stored (the order's owner, see "Owners" in `book.md`), because a trader call may only touch its own firm's orders.
 
 ## Price as an integer type
 
@@ -51,6 +51,7 @@ using Price = StrongType<struct PriceTag>;
 
 * `OrderId{0}` is named `no_order_id` and is never the id of a real order: every call that puts an order into the book refuses it. It fills a trade's taker when the taker is unknown, as in a feed's execution report.
 * `TradeId` numbers trades and `SeqNum` numbers events. Both are strong types like `OrderId`, so the three kinds of number can't be mixed up.
+* `OwnerId` names the firm an order belongs to. `OwnerId{0}` is named `no_owner`: it is the owner of every feed order, and every trader call refuses it.
 
 ## Arrival time as a chrono timestamp
 

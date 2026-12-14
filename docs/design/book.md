@@ -15,7 +15,7 @@
 | `depth_at(side, price)` | buy @ 18742 → 300 | returns the depth (total resting quantity) of the given side on the given price level. It returns 0 qty if no orders rest at that price. |
 | `top_levels(side, out)` | buy, 2 rows → 18742 × 300 (2 orders), 18740 × 50 (1 order) | writes the best levels of the side into the caller's buffer, best price first, and returns the rows it wrote (see "Queries and results"). |
 | `apply_cancel(id)` | cancel #1 | removes an order from its queue, and subtracts from that price level's depth. It erases the level if it becomes empty. It rejects unknown order ids. |
-| `cancel_order(id)` | trader cancels #1 | the trader's cancel: the same effect as `apply_cancel`. |
+| `cancel_order(request)` | trader cancels #1 | the trader's cancel: the same effect as `apply_cancel`, but only for the firm that owns the order (see "Owners"). |
 | `apply_modify(id, price, open_qty, time)` | #1 to 60 @ 18742 | modifies the order's price and open quantity which may result in changing its priority. A smaller quantity at the same price (or no change at all) keeps its place and arrival time; any other change sends it to the back of the queue with time. It rejects unknown order ids and zero quantity. |
 | `apply_reduce(id, by)` | #1 by 30 | lowers the order's quantity by `by` and keeps its place; if `by` is at least what is left, then it removes the order entirely. If `by` is more than what is left, the feed has overstated the reduction, so the result is `OverReduced` instead of `Removed`. It rejects unknown order ids and zero quantity. |
 | `apply_replace(old_id, new_id, price, open_qty, time)` | #1 → #7 @ 18742 | retires `old_id` and adds `new_id` at the back with the old order’s side and the given `price`, `open_qty` and `time`; the new order starts with nothing executed. It rejects unknown old order id, zero quantity, a `new_id` of `no_order_id` and a `new_id` that is already present. |
@@ -29,16 +29,18 @@
 
 ## The order struct
 
-* The book stores one `Order` object per resting order, which contains the fields `{ id, side, time_in_force, expire_date, price, open_qty, executed_qty, arrival_time }` for the order. The field types and their rules are described in `core.md`.
+* The book stores one `Order` object per resting order, which contains the fields `{ id, owner, side, time_in_force, expire_date, price, open_qty, executed_qty, arrival_time }` for the order. The field types and their rules are described in `core.md`.
 * `open_qty` is what still waits in the book; `executed_qty` is what has already traded. The order's total is their sum, so it is not stored. The book needs `executed_qty` because a trader's modify gives the new total, and what already traded counts against it (see "Three quantities of an order" in `matching.md`).
 * A fill adds to `executed_qty`; a reduction or cancel does not, because nothing traded. An order that moves to a new id by `apply_replace` is a new order, so it starts at 0.
-* The struct is 48 bytes: five 8-byte fields, and `side`, `time_in_force` and `expire_date` (1 + 1 + 4 bytes), which share the eight bytes after `id`. Placed anywhere else, the two new fields would need eight more bytes of their own.
+* The struct is 56 bytes: six 8-byte fields, and `side`, `time_in_force` and `expire_date` (1 + 1 + 4 bytes), which share the eight bytes after `owner`. Placed anywhere else, the two new fields would need eight more bytes of their own.
+* The owner made it grow from 48 to 56 bytes. A 32-bit owner would have cost the same, because the struct is padded to a multiple of 8 bytes, so the owner is 64-bit like every other id.
 * It is a plain struct and not a class because it has no rules to enforce. Any combination of valid values is a valid order because each field's type enforces its own checks (for example: `Qty` is never negative).
 * Its fields are public as they are the interface that the caller directly reads (`order.price`). So they have no trailing underscore, which marks the private fields of a class.
-* It doesn't store the trader or the instrument, as they don't affect the working of a book.
+* It stores the firm that owns it (`owner`, see "Owners"), but not the trader or the instrument, as they don't affect the working of a book.
 * It has no order type field as every resting order is a limit order (market orders never rest).
 * It has a time-in-force field, because a resting order can be `GTC`, `GFD` or `GTD`, and that decides whether it expires at the end of the day. `expire_date` is the last day of a `GTD` order and `no_market_date` for any other (see `core.md`). IOC and FOK orders never rest.
 * An `Order` is `GTC` by default, while a trader's request is `GFD` by default. Every place that builds an `Order` names its time in force, so neither default is used today; the `Order` default only matters for code that forgets to. Such code is most likely a feed call, and a feed's order must never be expired by this book (see "The end of the trading day").
+* `owner` is `no_owner` by default for the same reason: an `Order` built without one is a feed order, and a feed order has no owner.
 
 ## Bids and asks
 
@@ -77,6 +79,18 @@
 * Every operation checks everything before it changes anything, so a rejected request leaves the book exactly as it was.
 * Every operation changes the book only through four private helpers: `insert_resting`, `remove_resting`, `reduce_resting` and `partial_fill_resting`. They change storage and never send events. `partial_fill_resting` is the one place a fill is counted: it adds to the order's `executed_qty`, then cuts it like `reduce_resting`. Both a fill in matching and a feed's partial execution go through it, so neither can forget the count.
 * No public operation calls another one, because public operations send events which are specific to them. Calling another operation inside one would emit the wrong event: a modify built from `apply_cancel` would report its removal with reason `Cancelled` instead of `Modified`.
+
+## Owners
+
+* Every trader order belongs to a firm, its owner, an `OwnerId` (see `core.md`). The owner is the firm, not the trader or the connection, so a firm's orders stay its own whichever of its traders or sessions sent them.
+* Every trader call names its owner: `OrderRequest`, `ModifyRequest` and `CancelRequest { id, owner }` carry it. The requests have no default owner, so a request that forgets it doesn't compile.
+* A request with `no_owner` is refused with `InvalidOwnerId`. Cancel and modify check it before looking up the order; submit checks it right after the id.
+* A cancel or modify of another firm's order gets `UnknownOrderId`: the same result and the same `OrderRejected` as an id that is not in the book. A separate answer ("not yours") would tell a firm that the id exists. FIX 4.4 has no such reason either: its cancel rejects include an unknown order, but nothing for another firm's order.
+* The owner is checked before the rest of the request, for the same reason: a zero quantity sent for another firm's order is `UnknownOrderId`, not `ZeroQuantity`.
+* A feed's order has no owner (`no_owner`), so no trader call can cancel or modify it.
+* An order keeps its owner while it rests. Every call that takes an order out and puts it back (a modify that loses priority, `apply_modify`, `apply_replace`) copies the owner into the new `Order`, the same as the side. Calls that change an order in place (a fill, `apply_reduce`, `apply_execute`) never touch it.
+* Order ids belong to the whole book, not to a firm: a submit with an id that another firm's order holds is `DuplicateOrderId`. The gateway hands out the ids, so a trader never sees this.
+* No event carries the owner. The gateway knows who sent each request and tells that firm. `OrderAccepted` is already 56 bytes with no room left, and an owner would make it 64 and every event 72. Market data must never show it anyway, as it would reveal who is trading.
 
 ## A feed's reset
 
@@ -146,6 +160,8 @@
 - Databento. *MBO snapshot*. https://databento.com/docs/conventions/mbo-snapshot
 - CME Group. *Order Qualifiers*. https://cmegroupclientsite.atlassian.net/wiki/spaces/EPICSANDBOX/pages/457574357
 - Eurex. *T7 Release 15.0 Functional Reference, Part 1*.
+- FIX Trading Community. *FIX 4.4 Specification*, field CxlRejReason (102). https://www.fixtrading.org/standards/fix-4-4/
+- exchange-core. *Order cancel, move and reduce*. https://github.com/exchange-core/exchange-core
 - Jane Street Tech Blog (2010). *Making something out of nothing (or, why None is better than NaN and NULL)*. https://blog.janestreet.com/making-something-out-of-nothing-or-why-none-is-better-than-nan-and-null/
 - hftengineer. *Order book data structures*. https://hftengineer.com/posts/order-book-data-structures/
 - Nasdaq. *TotalView-ITCH 5.0 Specification*. https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHSpecification.pdf

@@ -3,7 +3,7 @@
 ## What matching adds
 
 * Matching is the book's second role. A trader's request may trade with orders already resting in the book; a feed's report never does (see "Changing an order" in `book.md`).
-* `submit_order(const OrderRequest&)` is the entry point for a new order. `OrderRequest` holds what a trader sends: `{ id, side, order_type, price, total_qty, arrival_time, time_in_force }`.
+* `submit_order(const OrderRequest&)` is the entry point for a new order. `OrderRequest` holds what a trader sends: `{ id, owner, side, order_type, price, total_qty, arrival_time, time_in_force, expire_date }`.
 * An incoming order crosses when it can trade: a buy whose price is at or above the best ask, or a sell whose price is at or below the best bid.
 * The order that arrives and trades is the taker; the resting order it trades with is the maker.
 
@@ -103,7 +103,7 @@
 
 ## `submit_order` step by step
 
-* **Check** the request: an id of `no_order_id`, a side of `Side::None`, zero quantity, an id that is already in the book, a limit order without a price, a market order with one, and an expire date that does not fit the time in force are refused. A refused request sends only `OrderRejected` and changes nothing; every check runs before anything is changed, so a request never trades and is then rejected.
+* **Check** the request: an id of `no_order_id`, an owner of `no_owner`, a side of `Side::None`, zero quantity, an id that is already in the book, a limit order without a price, a market order with one, and an expire date that does not fit the time in force are refused. A refused request sends only `OrderRejected` and changes nothing; every check runs before anything is changed, so a request never trades and is then rejected.
 * **Accept**: `OrderAccepted` reports the whole request as it was sent, with its order type and time in force.
 * **Work out the limit**: a limit order's own price, or a market order's protection limit (empty when the book has no band).
 * **Check a FOK**: if `can_fill` says the book cannot fill it, the order ends here (`OrderEnded`, reason `InsufficientQty`) and nothing trades.
@@ -116,7 +116,7 @@
 | `PartiallyFilled` | some traded, the rest rests |
 | `Filled` | all of it traded; nothing rests |
 | `Cancelled` | an IOC or a market order with something left, or a FOK the book could not fill; what did not trade is cancelled |
-| `InvalidOrderId`, `InvalidSide`, `DuplicateOrderId`, `ZeroQuantity`, `MarketWithPrice`, `MissingPrice`, `MissingExpireDate`, `DateWithoutGtd`, `InvalidExpireDate` | refused before any change |
+| `InvalidOrderId`, `InvalidOwnerId`, `InvalidSide`, `DuplicateOrderId`, `ZeroQuantity`, `MarketWithPrice`, `MissingPrice`, `MissingExpireDate`, `DateWithoutGtd`, `InvalidExpireDate` | refused before any change |
 
 ## The events of a sweep
 
@@ -164,7 +164,7 @@
 
 ## A trader's modify
 
-* `modify_order(const ModifyRequest&)` is the trader's way to change a resting order. `ModifyRequest` holds `{ id, order_type, price, total_qty, arrival_time }`. It has no side, because an order cannot change sides.
+* `modify_order(const ModifyRequest&)` is the trader's way to change a resting order. `ModifyRequest` holds `{ id, owner, order_type, price, total_qty, arrival_time }`. It has no side, because an order cannot change sides.
 * Its quantity is the order's new **total**, not its new open quantity. What has already traded counts against it, so new open = new total − executed.
 * Why a total: the trader's view of the order is always a little old. Between seeing the order and the modify arriving, other traders can trade against it. A total is the trader's intent ("sell 7 in all"), and it stays true however much traded in the meantime; an open quantity worked out from an old picture does not.
 * Example: a sell of 10 rests. A buyer takes 4, so 6 are open. The trader, not yet aware of the fill, sends a modify to 7:
@@ -194,7 +194,7 @@
 
 ### `modify_order` step by step
 
-* **Check**: an unknown id, a total of 0, a limit modify without a price and a market modify with one are refused, with only `OrderRejected` sent.
+* **Check**: an owner of `no_owner`, an unknown id or another firm's order (both answered `UnknownOrderId`, see "Owners" in `book.md`), a total of 0, a limit modify without a price and a market modify with one are refused, with only `OrderRejected` sent.
 * **Work out** the new open quantity: new total − executed, or 0 when the total is at or below what traded.
 * **Report**: every accepted modify sends `OrderModified` first, with the new order type, the new price (none for a market modify) and the new open quantity. When nothing changes it is also the last event.
 * Then one of:
@@ -212,7 +212,7 @@
 | `PartiallyFilled` | it lost priority, crossed and traded some; the rest rests |
 | `Filled` | it lost priority, crossed and traded all of it; nothing rests |
 | `Cancelled` | the new total is at or below what already traded, or a market modify found too little to trade; the rest is cancelled |
-| `UnknownOrderId`, `ZeroQuantity`, `MarketWithPrice`, `MissingPrice` | refused before any change |
+| `InvalidOwnerId`, `UnknownOrderId`, `ZeroQuantity`, `MarketWithPrice`, `MissingPrice` | refused before any change |
 
 * Only `Unchanged` and `KeptPriority` keep the order's place in the queue.
 
