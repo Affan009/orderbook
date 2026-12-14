@@ -19,6 +19,7 @@ enum class TimeInForce : std::uint8_t { GTC, IOC, FOK, GFD, GTD };
 // Plain struct: each field enforces its own checks.
 struct Order {
     core::OrderId id;
+    core::OwnerId owner{core::no_owner};   // no_owner for a feed order
     core::Side side;
     // GTC by default, unlike a request (GFD): an Order built without one is treated as a feed
     // order, which only the venue removes. Never IOC or FOK.

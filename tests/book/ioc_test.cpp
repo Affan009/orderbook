@@ -30,6 +30,7 @@ using orderbook::book::TimeInForce;
 using orderbook::book::Trade;
 
 using ::testing::ElementsAre;
+using test_utils::test_owner;
 
 class IocBook : public test_utils::MatchingBook {};
 
@@ -40,8 +41,9 @@ class IocBook : public test_utils::MatchingBook {};
 TEST_F(IocBook, BuyTradesWhatIsThereAndTheRestIsCancelled) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{60}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                                 .total_qty = Qty{100}, .arrival_time = Timestamp{2ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{2ns},
                                  .time_in_force = TimeInForce::IOC}),
               SubmitResult::Cancelled);
 
@@ -70,8 +72,9 @@ TEST_F(IocBook, SellStopsAtItsLimitAndTheRestIsCancelled) {
     rest(OrderId{11}, Side::Buy, Price{18740}, Qty{30}, Timestamp{2ns});
     rest(OrderId{12}, Side::Buy, Price{18735}, Qty{80}, Timestamp{3ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Sell, .price = Price{18740},
-                                 .total_qty = Qty{100}, .arrival_time = Timestamp{4ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18740}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{4ns},
                                  .time_in_force = TimeInForce::IOC}),
               SubmitResult::Cancelled);
 
@@ -105,8 +108,9 @@ TEST_F(IocBook, SellStopsAtItsLimitAndTheRestIsCancelled) {
 // The other side is empty: the whole order is cancelled. It was valid, so it is accepted and then
 // ended, never rejected.
 TEST_F(IocBook, IntoAnEmptyBookIsCancelledWhole) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                                 .total_qty = Qty{100}, .arrival_time = Timestamp{1ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{1ns},
                                  .time_in_force = TimeInForce::IOC}),
               SubmitResult::Cancelled);
 
@@ -126,8 +130,9 @@ TEST_F(IocBook, IntoAnEmptyBookIsCancelledWhole) {
 TEST_F(IocBook, BuyBelowTheAskIsCancelledWhole) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{60}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18744},
-                                 .total_qty = Qty{100}, .arrival_time = Timestamp{2ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18744}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{2ns},
                                  .time_in_force = TimeInForce::IOC}),
               SubmitResult::Cancelled);
 
@@ -149,8 +154,9 @@ TEST_F(IocBook, BuyBelowTheAskIsCancelledWhole) {
 TEST_F(IocBook, AFullFillEndsAsFilled) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{100}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                                 .total_qty = Qty{100}, .arrival_time = Timestamp{2ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{2ns},
                                  .time_in_force = TimeInForce::IOC}),
               SubmitResult::Filled);
 
@@ -174,13 +180,15 @@ TEST_F(IocBook, AFullFillEndsAsFilled) {
 
 // A cancelled IOC leaves nothing behind, so its id is free: the same id is not a duplicate.
 TEST_F(IocBook, TheIdIsFreeAfterACancelledIoc) {
-    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                                 .total_qty = Qty{100}, .arrival_time = Timestamp{1ns},
+    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{1ns},
                                  .time_in_force = TimeInForce::IOC}),
               SubmitResult::Cancelled);
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                                 .total_qty = Qty{100}, .arrival_time = Timestamp{2ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::Rested);
     expect_sound_book();
 }
@@ -188,8 +196,9 @@ TEST_F(IocBook, TheIdIsFreeAfterACancelledIoc) {
 // A request that names no time in force is GFD (good for day), as FIX and the venues default
 // (decision 0027): it rests, and OrderAccepted says GFD.
 TEST_F(IocBook, ARequestWithoutATimeInForceIsGfdAndRests) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                                 .total_qty = Qty{100}, .arrival_time = Timestamp{1ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{1ns}}),
               SubmitResult::Rested);
 
     EXPECT_THAT(recorder.events, ElementsAre(

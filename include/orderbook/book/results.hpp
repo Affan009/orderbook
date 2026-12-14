@@ -10,14 +10,14 @@ enum class SubmitResult : std::uint8_t {
     Rested, PartiallyFilled, Filled, Cancelled,
     InvalidOrderId, InvalidSide, DuplicateOrderId, ZeroQuantity,
     MarketWithPrice, MissingPrice, MissingExpireDate,
-    DateWithoutGtd, InvalidExpireDate
+    DateWithoutGtd, InvalidExpireDate, InvalidOwnerId
 };
-enum class CancelResult : std::uint8_t { Cancelled, UnknownOrderId };
+enum class CancelResult : std::uint8_t { Cancelled, UnknownOrderId, InvalidOwnerId };
 // Tells the result of a trader's modify; only Unchanged and KeptPriority keep the order's place.
 enum class ModifyResult : std::uint8_t {
     Unchanged, LostPriority, KeptPriority, PartiallyFilled,
     Filled, Cancelled, UnknownOrderId, ZeroQuantity,
-    MarketWithPrice, MissingPrice
+    MarketWithPrice, MissingPrice, InvalidOwnerId
 };
 
 // Results of the apply_ calls: copies of what a feed reported; these never trade.

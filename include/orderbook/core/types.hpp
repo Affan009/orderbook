@@ -38,6 +38,12 @@ using OrderId = StrongType<struct OrderIdTag>;
 // Never a real order id: stands for "no order" (a trade's unknown taker).
 inline constexpr OrderId no_order_id{0};
 
+// OwnerId names the firm an order belongs to; a trader call acts only on its own firm's orders.
+using OwnerId = StrongType<struct OwnerIdTag>;
+
+// Never a real owner: stands for "no owner" (a feed's order, which no trader call can touch).
+inline constexpr OwnerId no_owner{0};
+
 // An identifier for trades, a later correction or bust can refer to it.
 using TradeId = StrongType<struct TradeIdTag>;
 

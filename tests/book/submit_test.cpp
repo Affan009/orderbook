@@ -47,6 +47,7 @@ using ::testing::ElementsAre;
 using ::testing::Field;
 using ::testing::Not;
 using ::testing::VariantWith;
+using test_utils::test_owner;
 
 // ---------- Shared setup ----------
 // rest() and expect_sound_book() live in test_utils::MatchingBook, shared with sweep_test.cpp.
@@ -56,8 +57,9 @@ class SubmitBook : public test_utils::MatchingBook {};
 
 // Nothing to trade against: accepted, then added to the book.
 TEST_F(SubmitBook, BuyIntoAnEmptyBookRests) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                           .total_qty = Qty{100}, .arrival_time = Timestamp{1ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18742}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{1ns}}),
               SubmitResult::Rested);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -73,8 +75,9 @@ TEST_F(SubmitBook, BuyIntoAnEmptyBookRests) {
 
 // The request's arrival time is stored with the order.
 TEST_F(SubmitBook, TheRestingOrderKeepsTheRequestsArrivalTime) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18746},
-                                 .total_qty = Qty{120}, .arrival_time = Timestamp{2ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18746}, .total_qty = Qty{120},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::Rested);
 
     EXPECT_EQ(book.find_order(OrderId{1}).value().arrival_time, Timestamp{2ns});
@@ -84,8 +87,9 @@ TEST_F(SubmitBook, TheRestingOrderKeepsTheRequestsArrivalTime) {
 TEST_F(SubmitBook, BuyBelowTheAskRests) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18744},
-                           .total_qty = Qty{100}, .arrival_time = Timestamp{2ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18744}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::Rested);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -104,8 +108,9 @@ TEST_F(SubmitBook, BuyBelowTheAskRests) {
 TEST_F(SubmitBook, SellAboveTheBidRests) {
     rest(OrderId{10}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Sell, .price = Price{18743},
-                           .total_qty = Qty{60}, .arrival_time = Timestamp{2ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18743}, .total_qty = Qty{60},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::Rested);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -125,8 +130,9 @@ TEST_F(SubmitBook, SellAboveTheBidRests) {
 TEST_F(SubmitBook, BuyNeverTradesWithAnotherBuy) {
     rest(OrderId{10}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                           .total_qty = Qty{50}, .arrival_time = Timestamp{2ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18742}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::Rested);
 
     EXPECT_THAT(recorder.events, Not(Contains(VariantWith<Trade>(_))));
@@ -141,8 +147,9 @@ TEST_F(SubmitBook, BuyNeverTradesWithAnotherBuy) {
 TEST_F(SubmitBook, BuyAtTheAskForTheSameQuantityFillsBoth) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                           .total_qty = Qty{75}, .arrival_time = Timestamp{2ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{75},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -169,8 +176,9 @@ TEST_F(SubmitBook, BuyAtTheAskForTheSameQuantityFillsBoth) {
 TEST_F(SubmitBook, SellAtTheBidForTheSameQuantityFillsBoth) {
     rest(OrderId{10}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Sell, .price = Price{18742},
-                           .total_qty = Qty{100}, .arrival_time = Timestamp{2ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18742}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -198,8 +206,9 @@ TEST_F(SubmitBook, SellAtTheBidForTheSameQuantityFillsBoth) {
 TEST_F(SubmitBook, BuyAboveTheAskTradesAtTheAskPrice) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18748},
-                           .total_qty = Qty{75}, .arrival_time = Timestamp{2ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18748}, .total_qty = Qty{75},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::Filled);
 
     // The one fact this test is about, checked on its own so a failure names it:
@@ -227,8 +236,9 @@ TEST_F(SubmitBook, BuyAboveTheAskTradesAtTheAskPrice) {
 TEST_F(SubmitBook, SellBelowTheBidTradesAtTheBidPrice) {
     rest(OrderId{10}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Sell, .price = Price{18739},
-                           .total_qty = Qty{100}, .arrival_time = Timestamp{2ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18739}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events,
@@ -259,8 +269,9 @@ TEST_F(SubmitBook, SmallerBuyReducesTheFrontAskAndItKeepsItsPlace) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{1ns});
     rest(OrderId{11}, Side::Sell, Price{18745}, Qty{20}, Timestamp{2ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                           .total_qty = Qty{30}, .arrival_time = Timestamp{3ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{30},
+                                 .arrival_time = Timestamp{3ns}}),
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -289,8 +300,9 @@ TEST_F(SubmitBook, SmallerSellReducesTheFrontBidAndItKeepsItsPlace) {
     rest(OrderId{10}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns});
     rest(OrderId{11}, Side::Buy, Price{18742}, Qty{40}, Timestamp{2ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Sell, .price = Price{18742},
-                                 .total_qty = Qty{30}, .arrival_time = Timestamp{3ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18742}, .total_qty = Qty{30},
+                                 .arrival_time = Timestamp{3ns}}),
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -319,8 +331,9 @@ TEST_F(SubmitBook, SmallerSellReducesTheFrontBidAndItKeepsItsPlace) {
 TEST_F(SubmitBook, LargerBuyTakesTheAskAndRestsTheRemainder) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18746},
-                                 .total_qty = Qty{120}, .arrival_time = Timestamp{2ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18746}, .total_qty = Qty{120},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::PartiallyFilled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -348,8 +361,9 @@ TEST_F(SubmitBook, LargerBuyTakesTheAskAndRestsTheRemainder) {
 TEST_F(SubmitBook, LargerSellTakesTheBidAndRestsTheRemainder) {
     rest(OrderId{10}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Sell, .price = Price{18741},
-                           .total_qty = Qty{130}, .arrival_time = Timestamp{2ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18741}, .total_qty = Qty{130},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::PartiallyFilled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -381,8 +395,9 @@ TEST_F(SubmitBook, BuyTradesWithTheLowestAskFirst) {
     rest(OrderId{10}, Side::Sell, Price{18746}, Qty{50}, Timestamp{1ns});
     rest(OrderId{11}, Side::Sell, Price{18745}, Qty{50}, Timestamp{2ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18746},
-                           .total_qty = Qty{50}, .arrival_time = Timestamp{3ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18746}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{3ns}}),
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -409,8 +424,9 @@ TEST_F(SubmitBook, SellTradesWithTheHighestBidFirst) {
     rest(OrderId{10}, Side::Buy, Price{18741}, Qty{50}, Timestamp{1ns});
     rest(OrderId{11}, Side::Buy, Price{18742}, Qty{50}, Timestamp{2ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Sell, .price = Price{18741},
-                           .total_qty = Qty{50}, .arrival_time = Timestamp{3ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18741}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{3ns}}),
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, Contains(VariantWith<Trade>(AllOf(
@@ -428,8 +444,9 @@ TEST_F(SubmitBook, SellTradesWithTheHighestBidFirst) {
 TEST_F(SubmitBook, ZeroQuantityIsRejectedAndChangesNothing) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                           .total_qty = Qty{0}, .arrival_time = Timestamp{2ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{0},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::ZeroQuantity);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -447,8 +464,9 @@ TEST_F(SubmitBook, DuplicateIdIsRejectedBeforeAnyTrade) {
     rest(OrderId{1}, Side::Buy, Price{18740}, Qty{100}, Timestamp{1ns});
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{2ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                           .total_qty = Qty{75}, .arrival_time = Timestamp{3ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{75},
+                                 .arrival_time = Timestamp{3ns}}),
               SubmitResult::DuplicateOrderId);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -467,8 +485,9 @@ TEST_F(SubmitBook, DuplicateIdIsRejectedBeforeAnyTrade) {
 TEST_F(SubmitBook, NoOrderIdIsRejectedAndChangesNothing) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = no_order_id, .side = Side::Buy, .price = Price{18745},
-                                 .total_qty = Qty{75}, .arrival_time = Timestamp{2ns}}),
+    EXPECT_EQ(book.submit_order({.id = no_order_id, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{75},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::InvalidOrderId);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -482,8 +501,9 @@ TEST_F(SubmitBook, NoOrderIdIsRejectedAndChangesNothing) {
 TEST_F(SubmitBook, SideNoneIsRejectedAndChangesNothing) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::None, .price = Price{18745},
-                                 .total_qty = Qty{75}, .arrival_time = Timestamp{2ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::None,
+                                 .price = Price{18745}, .total_qty = Qty{75},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::InvalidSide);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -503,11 +523,13 @@ TEST_F(SubmitBook, TradeIdsCountOnAcrossCalls) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{50}, Timestamp{1ns});
     rest(OrderId{11}, Side::Sell, Price{18746}, Qty{50}, Timestamp{2ns});
 
-    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{3ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{3ns}}),
               SubmitResult::Filled);
-    ASSERT_EQ(book.submit_order({.id = OrderId{2}, .side = Side::Buy, .price = Price{18746},
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{4ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{2}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18746}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{4ns}}),
               SubmitResult::Filled);
 
     // Events: seq 3-6 for the first buy (Accepted, Trade, Removed, Ended), 7-10 for the second.

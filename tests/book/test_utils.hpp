@@ -1,7 +1,8 @@
 #pragma once
 
 // Utilities for the book tests: readable printing of every event and result, a listener that
-// records every event in order, and the shared setup for the matching tests.
+// records every event in order, the owners the tests trade as, and the shared setup for the
+// matching tests.
 
 #include <optional>
 #include <ostream>
@@ -122,6 +123,7 @@ inline void PrintTo(SubmitResult r, std::ostream* os) {
         case SubmitResult::MissingExpireDate: *os << "MissingExpireDate"; return;
         case SubmitResult::DateWithoutGtd: *os << "DateWithoutGtd"; return;
         case SubmitResult::InvalidExpireDate: *os << "InvalidExpireDate"; return;
+        case SubmitResult::InvalidOwnerId: *os << "InvalidOwnerId"; return;
     }
     *os << "SubmitResult(" << static_cast<int>(r) << ")";
 }
@@ -137,8 +139,17 @@ inline void PrintTo(ModifyResult r, std::ostream* os) {
         case ModifyResult::ZeroQuantity: *os << "ZeroQuantity"; return;
         case ModifyResult::MarketWithPrice: *os << "MarketWithPrice"; return;
         case ModifyResult::MissingPrice: *os << "MissingPrice"; return;
+        case ModifyResult::InvalidOwnerId: *os << "InvalidOwnerId"; return;
     }
     *os << "ModifyResult(" << static_cast<int>(r) << ")";
+}
+inline void PrintTo(CancelResult r, std::ostream* os) {
+    switch (r) {
+        case CancelResult::Cancelled: *os << "Cancelled"; return;
+        case CancelResult::UnknownOrderId: *os << "UnknownOrderId"; return;
+        case CancelResult::InvalidOwnerId: *os << "InvalidOwnerId"; return;
+    }
+    *os << "CancelResult(" << static_cast<int>(r) << ")";
 }
 inline void PrintTo(ApplyExecuteResult r, std::ostream* os) {
     switch (r) {
@@ -150,9 +161,33 @@ inline void PrintTo(ApplyExecuteResult r, std::ostream* os) {
     }
     *os << "ApplyExecuteResult(" << static_cast<int>(r) << ")";
 }
+
+// ---------- Test-only access to the book's private storage ----------
+// OrderBook declares `friend struct OrderBookTestAccess;`. Production code never touches it. The
+// invariant tests use it to break the book on purpose; set_owner below uses it to give a
+// feed-added order an owner.
+struct OrderBookTestAccess {
+    static auto& bids(OrderBook& book) { return book.bids_; }
+    static auto& asks(OrderBook& book) { return book.asks_; }
+    static auto& orders_by_id(OrderBook& book) { return book.orders_by_id_; }
+};
 } // namespace orderbook::book
 
 namespace test_utils {
+
+// The owners the tests trade as: every trader request names one. test_owner places the tests'
+// orders; other_owner is a second firm, for the wrong-owner checks.
+inline constexpr orderbook::core::OwnerId test_owner{1};
+inline constexpr orderbook::core::OwnerId other_owner{2};
+
+// Gives a resting order an owner, in place. apply_add stores no owner (a feed order), and a trader
+// call acts only on its owner's orders, so a test that cancels or modifies an order added through
+// apply_add sets its owner first. Sends no event, so sequence numbers stay as they were; a submit
+// would place the same order with two events.
+inline void set_owner(orderbook::book::OrderBook& book, orderbook::core::OrderId id,
+                      orderbook::core::OwnerId owner) {
+    orderbook::book::OrderBookTestAccess::orders_by_id(book).at(id)->owner = owner;
+}
 
 // Writes down every event it receives, in order, as BookEvents (one value holding any event).
 class RecordingListener final : public orderbook::book::OrderBookListener {
@@ -184,13 +219,15 @@ public:
 // listener.
 class MatchingBook : public ::testing::Test {
 protected:
-    // Puts a resting order on the book through the book-builder entry (tested on its own), then
-    // forgets its event, so each test's list holds only what the tested call sent. The sequence
-    // number still moves on: one setup order uses seq 1, two use 1 and 2.
+    // Puts a resting order on the book through the book-builder entry (tested on its own), owned
+    // by test_owner so trader calls can act on it, then forgets its event, so each test's list
+    // holds only what the tested call sent. The sequence number still moves on: one setup order
+    // uses seq 1, two use 1 and 2.
     void rest(orderbook::core::OrderId id, orderbook::core::Side side, orderbook::core::Price price,
               orderbook::core::Qty open_qty, orderbook::core::Timestamp time) {
         ASSERT_EQ(book.apply_add(id, side, price, open_qty, time),
                   orderbook::book::ApplyAddResult::Accepted);
+        set_owner(book, id, test_owner);
         recorder.events.clear();
     }
 

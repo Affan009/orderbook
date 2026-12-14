@@ -33,6 +33,7 @@ using orderbook::book::TimeInForce;
 
 using ::testing::ElementsAre;
 using ::testing::IsEmpty;
+using test_utils::test_owner;
 
 namespace {
 
@@ -58,13 +59,14 @@ protected:
     }
 
     OrderRequest gfd(OrderId id, Side side, Price price, Qty qty, Timestamp time) {
-        return {.id = id, .side = side, .price = price, .total_qty = qty, .arrival_time = time,
-                .time_in_force = TimeInForce::GFD};
+        return {.id = id, .owner = test_owner, .side = side, .price = price, .total_qty = qty,
+                .arrival_time = time, .time_in_force = TimeInForce::GFD};
     }
     OrderRequest gtd(OrderId id, Side side, Price price, Qty qty, Timestamp time,
                      MarketDate expire_date) {
-        return {.id = id, .side = side, .price = price, .total_qty = qty, .arrival_time = time,
-                .time_in_force = TimeInForce::GTD, .expire_date = expire_date};
+        return {.id = id, .owner = test_owner, .side = side, .price = price, .total_qty = qty,
+                .arrival_time = time, .time_in_force = TimeInForce::GTD,
+                .expire_date = expire_date};
     }
 
     // The shared book, seq 1-13 used by the setup (next event is seq 14):
@@ -159,8 +161,9 @@ TEST_F(ExpiryBook, GtdDatedLongBeforeExpires) {
 
 // GTC orders, from a trader or from the feed, are never touched.
 TEST_F(ExpiryBook, GtcOrdersNeverExpire) {
-    rest_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18740}, .total_qty = Qty{10},
-                .arrival_time = Timestamp{1ns}, .time_in_force = TimeInForce::GTC});
+    rest_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy, .price = Price{18740},
+                .total_qty = Qty{10}, .arrival_time = Timestamp{1ns},
+                .time_in_force = TimeInForce::GTC});
     rest(OrderId{2}, Side::Sell, Price{18750}, Qty{20}, Timestamp{2ns});
 
     EXPECT_EQ(book.expire_orders(monday_21), std::size_t{0});
@@ -196,8 +199,9 @@ TEST_F(ExpiryBook, APartlyFilledOrderExpiresWithWhatIsLeft) {
     rest_order(gfd(OrderId{1}, Side::Buy, Price{18740}, Qty{100}, Timestamp{1ns}));
     // A sell for 60 trades against it, leaving 40 (seq 3 accepted, 4 trade, 5 the maker reduced,
     // 6 the taker ended).
-    ASSERT_EQ(book.submit_order({.id = OrderId{2}, .side = Side::Sell, .price = Price{18740},
-                                 .total_qty = Qty{60}, .arrival_time = Timestamp{2ns},
+    ASSERT_EQ(book.submit_order({.id = OrderId{2}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18740}, .total_qty = Qty{60},
+                                 .arrival_time = Timestamp{2ns},
                                  .time_in_force = TimeInForce::IOC}),
               SubmitResult::Filled);
     recorder.events.clear();
@@ -214,8 +218,9 @@ TEST_F(ExpiryBook, APartlyFilledOrderExpiresWithWhatIsLeft) {
 // A GFD order that filled completely has already left: expiry has nothing to do with it.
 TEST_F(ExpiryBook, AFilledOrderIsNotExpiredLater) {
     rest_order(gfd(OrderId{1}, Side::Buy, Price{18740}, Qty{60}, Timestamp{1ns}));
-    ASSERT_EQ(book.submit_order({.id = OrderId{2}, .side = Side::Sell, .price = Price{18740},
-                                 .total_qty = Qty{60}, .arrival_time = Timestamp{2ns},
+    ASSERT_EQ(book.submit_order({.id = OrderId{2}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18740}, .total_qty = Qty{60},
+                                 .arrival_time = Timestamp{2ns},
                                  .time_in_force = TimeInForce::IOC}),
               SubmitResult::Filled);
     recorder.events.clear();
@@ -230,8 +235,9 @@ TEST_F(ExpiryBook, AnExpiredOrderCannotTrade) {
     ASSERT_EQ(book.expire_orders(tuesday_15), std::size_t{1});
     recorder.events.clear();
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{2}, .side = Side::Sell, .price = Price{18740},
-                                 .total_qty = Qty{60}, .arrival_time = Timestamp{2ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{2}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18740}, .total_qty = Qty{60},
+                                 .arrival_time = Timestamp{2ns},
                                  .time_in_force = TimeInForce::IOC}),
               SubmitResult::Cancelled);
     EXPECT_THAT(recorder.events.back(),

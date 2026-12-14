@@ -150,12 +150,18 @@ ApplyAddResult OrderBook::apply_add(
     return ApplyAddResult::Accepted;
 }
 
-CancelResult OrderBook::cancel_order(core::OrderId id) {
+CancelResult OrderBook::cancel_order(const CancelRequest& request) {
     assert(!in_callback_ && "Listener must not call back into the order book");
 
-    const auto map_it = orders_by_id_.find(id);
-    if (map_it == orders_by_id_.end()) {
-        return reject(Operation::Cancel, id, CancelResult::UnknownOrderId);
+    if (request.owner == core::no_owner) {
+        return reject(Operation::Cancel, request.id, CancelResult::InvalidOwnerId);
+    }
+
+    // Another firm's order is answered as if it were not there: a firm learns nothing about
+    // other firms' orders.
+    const auto map_it = orders_by_id_.find(request.id);
+    if (map_it == orders_by_id_.end() || request.owner != map_it->second->owner) {
+        return reject(Operation::Cancel, request.id, CancelResult::UnknownOrderId);
     }
 
     const Order removed = remove_resting(map_it->second);
@@ -221,10 +227,10 @@ ApplyModifyResult OrderBook::apply_modify(
                           .price = removed.price, .open_qty = removed.open_qty,
                           .reason = RemoveReason::Modified, .last = false});
 
-        insert_resting(Order{.id = id, .side = side, .time_in_force = TimeInForce::GTC,
-                             .expire_date = core::no_market_date, .price = new_price,
-                             .open_qty = new_open_qty, .executed_qty = removed.executed_qty,
-                             .arrival_time = time});
+        insert_resting(Order{.id = id, .owner = removed.owner, .side = side,
+                             .time_in_force = TimeInForce::GTC, .expire_date = core::no_market_date,
+                             .price = new_price, .open_qty = new_open_qty,
+                             .executed_qty = removed.executed_qty, .arrival_time = time});
         send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = id, .side = side,
                         .price = new_price, .open_qty = new_open_qty, .last = true});
     }
@@ -293,10 +299,10 @@ ApplyReplaceResult OrderBook::apply_replace(
                       .price = removed.price, .open_qty = removed.open_qty,
                       .reason = RemoveReason::Replaced, .last = false});
 
-    insert_resting(Order{.id = new_id, .side = removed.side, .time_in_force = TimeInForce::GTC,
-                         .expire_date = core::no_market_date, .price = new_price,
-                         .open_qty = new_open_qty, .executed_qty = core::Qty{0},
-                         .arrival_time = time});
+    insert_resting(Order{.id = new_id, .owner = removed.owner, .side = removed.side,
+                         .time_in_force = TimeInForce::GTC, .expire_date = core::no_market_date,
+                         .price = new_price, .open_qty = new_open_qty,
+                         .executed_qty = core::Qty{0}, .arrival_time = time});
     send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = new_id, .side = removed.side,
                     .price = new_price, .open_qty = new_open_qty, .last = true});
 
@@ -357,6 +363,9 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
 
     if (request.id == core::no_order_id) {
         return reject(Operation::Submit, request.id, SubmitResult::InvalidOrderId);
+    }
+    if (request.owner == core::no_owner) {
+        return reject(Operation::Submit, request.id, SubmitResult::InvalidOwnerId);
     }
     if (request.side == core::Side::None) {
         return reject(Operation::Submit, request.id, SubmitResult::InvalidSide);
@@ -430,7 +439,8 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
 
         // Whatever is left rests at the taker's own price.
         assert(request.price.has_value() && "A resting limit order has a price");
-        insert_resting(Order{.id = request.id, .side = request.side,
+        insert_resting(Order{.id = request.id, .owner = request.owner,
+                             .side = request.side,
                              .time_in_force = request.time_in_force,
                              .expire_date = request.expire_date,
                              .price = *request.price, .open_qty = remaining_qty,
@@ -500,8 +510,13 @@ core::Qty OrderBook::match_orders(
 ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
     assert(!in_callback_ && "Listener must not call back into the order book");
 
+    if (request.owner == core::no_owner) {
+        return reject(Operation::Modify, request.id, ModifyResult::InvalidOwnerId);
+    }
+
+    // As in cancel_order: another firm's order looks like no order.
     const auto map_it = orders_by_id_.find(request.id);
-    if (map_it == orders_by_id_.end()) {
+    if (map_it == orders_by_id_.end() || request.owner != map_it->second->owner) {
         return reject(Operation::Modify, request.id, ModifyResult::UnknownOrderId);
     }
     if (request.total_qty == core::Qty{0}) {
@@ -518,6 +533,7 @@ ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
     }
 
     const auto order_it = map_it->second;
+    const core::OwnerId order_owner = order_it->owner;
     const core::Side order_side = order_it->side;
     const TimeInForce order_time_in_force = order_it->time_in_force;
     const core::MarketDate order_expire_date = order_it->expire_date;
@@ -602,7 +618,8 @@ ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
         // request.total_qty - remaining_qty, because the total is the old executed plus the
         // new open.
         assert(request.price.has_value() && "A resting limit order has a price");
-        insert_resting(Order{.id = request.id, .side = order_side,
+        insert_resting(Order{.id = request.id, .owner = order_owner,
+                             .side = order_side,
                              .time_in_force = order_time_in_force,
                              .expire_date = order_expire_date,
                              .price = *request.price, .open_qty = remaining_qty,

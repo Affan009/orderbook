@@ -43,6 +43,7 @@ using orderbook::book::RemoveReason;
 using orderbook::book::Trade;
 
 using ::testing::ElementsAre;
+using test_utils::test_owner;
 
 class MarketModifyBook : public test_utils::MatchingBook {
 protected:
@@ -63,9 +64,9 @@ protected:
 TEST_F(MarketModifyBook, ABidTurnedMarketSweepsTheAsks) {
     rest_three_asks_and_a_bid();
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .order_type = OrderType::Market,
-                                 .price = std::nullopt, .total_qty = Qty{70},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .owner = test_owner,
+                                 .order_type = OrderType::Market, .price = std::nullopt,
+                                 .total_qty = Qty{70}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -104,9 +105,9 @@ TEST_F(MarketModifyBook, AnAskTurnedMarketTakesTheWholeSideAndTheRestIsCancelled
     rest(OrderId{11}, Side::Buy, Price{18740}, Qty{30}, Timestamp{2ns});
     rest(OrderId{1}, Side::Sell, Price{18760}, Qty{100}, Timestamp{3ns});
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .order_type = OrderType::Market,
-                                 .price = std::nullopt, .total_qty = Qty{100},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .owner = test_owner,
+                                 .order_type = OrderType::Market, .price = std::nullopt,
+                                 .total_qty = Qty{100}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::Cancelled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -146,9 +147,9 @@ TEST_F(MarketModifyBook, ASmallerMarketModifyStillLeavesItsQueue) {
     rest(OrderId{1}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns});
     rest(OrderId{2}, Side::Buy, Price{18742}, Qty{50}, Timestamp{2ns});
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .order_type = OrderType::Market,
-                                 .price = std::nullopt, .total_qty = Qty{60},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .owner = test_owner,
+                                 .order_type = OrderType::Market, .price = std::nullopt,
+                                 .total_qty = Qty{60}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::Cancelled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -179,9 +180,9 @@ TEST_F(MarketModifyBook, OnlyWhatIsStillOpenSweeps) {
               ApplyExecuteResult::PartiallyFilled);   // sequence number 4; no trade is sent
     recorder.events.clear();
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .order_type = OrderType::Market,
-                                 .price = std::nullopt, .total_qty = Qty{100},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .owner = test_owner,
+                                 .order_type = OrderType::Market, .price = std::nullopt,
+                                 .total_qty = Qty{100}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -220,9 +221,9 @@ TEST_F(MarketModifyBook, ATotalAlreadyTradedCancelsWithoutTrading) {
               ApplyExecuteResult::PartiallyFilled);   // sequence number 4; no trade is sent
     recorder.events.clear();
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .order_type = OrderType::Market,
-                                 .price = std::nullopt, .total_qty = Qty{30},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .owner = test_owner,
+                                 .order_type = OrderType::Market, .price = std::nullopt,
+                                 .total_qty = Qty{30}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::Cancelled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -245,9 +246,9 @@ TEST_F(MarketModifyBook, ATotalAlreadyTradedCancelsWithoutTrading) {
 TEST_F(MarketModifyBook, AMarketModifyWithAPriceIsRefused) {
     rest_three_asks_and_a_bid();
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .order_type = OrderType::Market,
-                                 .price = Price{18745}, .total_qty = Qty{100},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .owner = test_owner,
+                                 .order_type = OrderType::Market, .price = Price{18745},
+                                 .total_qty = Qty{100}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::MarketWithPrice);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -265,8 +266,8 @@ TEST_F(MarketModifyBook, AMarketModifyWithAPriceIsRefused) {
 TEST_F(MarketModifyBook, ALimitModifyWithoutAPriceIsRefused) {
     rest_three_asks_and_a_bid();
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .price = std::nullopt, .total_qty = Qty{100},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .owner = test_owner, .price = std::nullopt,
+                                 .total_qty = Qty{100}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::MissingPrice);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -282,9 +283,9 @@ TEST_F(MarketModifyBook, ALimitModifyWithoutAPriceIsRefused) {
 TEST_F(MarketModifyBook, AnUnknownIdIsCheckedBeforeTheTypeAndPrice) {
     rest_three_asks_and_a_bid();
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{99}, .order_type = OrderType::Market,
-                                 .price = Price{18745}, .total_qty = Qty{100},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{99}, .owner = test_owner,
+                                 .order_type = OrderType::Market, .price = Price{18745},
+                                 .total_qty = Qty{100}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::UnknownOrderId);
 
     EXPECT_THAT(recorder.events, ElementsAre(

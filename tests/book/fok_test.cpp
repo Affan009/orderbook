@@ -34,6 +34,7 @@ using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::Field;
 using ::testing::VariantWith;
+using test_utils::test_owner;
 
 class FokBook : public test_utils::MatchingBook {
 protected:
@@ -52,8 +53,9 @@ protected:
 TEST_F(FokBook, BuyIsKilledWhenTheLimitLeavesTooLittle) {
     rest_three_asks();
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18750},
-                                 .total_qty = Qty{100}, .arrival_time = Timestamp{4ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18750}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{4ns},
                                  .time_in_force = TimeInForce::FOK}),
               SubmitResult::Cancelled);
 
@@ -78,8 +80,9 @@ TEST_F(FokBook, SellIsKilledWhenOneShort) {
     rest(OrderId{11}, Side::Buy, Price{18740}, Qty{30}, Timestamp{2ns});
     rest(OrderId{12}, Side::Buy, Price{18735}, Qty{80}, Timestamp{3ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Sell, .price = Price{18740},
-                                 .total_qty = Qty{71}, .arrival_time = Timestamp{4ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18740}, .total_qty = Qty{71},
+                                 .arrival_time = Timestamp{4ns},
                                  .time_in_force = TimeInForce::FOK}),
               SubmitResult::Cancelled);
 
@@ -99,8 +102,9 @@ TEST_F(FokBook, SellIsKilledWhenOneShort) {
 
 // The other side is empty: there is nothing to add up, so the order is killed.
 TEST_F(FokBook, IntoAnEmptyBookIsKilled) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                                 .total_qty = Qty{100}, .arrival_time = Timestamp{1ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{1ns},
                                  .time_in_force = TimeInForce::FOK}),
               SubmitResult::Cancelled);
 
@@ -121,8 +125,9 @@ TEST_F(FokBook, IntoAnEmptyBookIsKilled) {
 TEST_F(FokBook, BuyFillsWhenTheLevelsHoldExactlyEnough) {
     rest_three_asks();
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18750},
-                                 .total_qty = Qty{90}, .arrival_time = Timestamp{4ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18750}, .total_qty = Qty{90},
+                                 .arrival_time = Timestamp{4ns},
                                  .time_in_force = TimeInForce::FOK}),
               SubmitResult::Filled);
 
@@ -153,8 +158,9 @@ TEST_F(FokBook, BuyFillsWhenTheLevelsHoldExactlyEnough) {
 TEST_F(FokBook, SellFillsFromPartOfALevel) {
     rest(OrderId{10}, Side::Buy, Price{18742}, Qty{40}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Sell, .price = Price{18740},
-                                 .total_qty = Qty{25}, .arrival_time = Timestamp{2ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18740}, .total_qty = Qty{25},
+                                 .arrival_time = Timestamp{2ns},
                                  .time_in_force = TimeInForce::FOK}),
               SubmitResult::Filled);
 
@@ -182,8 +188,9 @@ TEST_F(FokBook, EveryOrderAtALevelCounts) {
     rest(OrderId{11}, Side::Sell, Price{18745}, Qty{30}, Timestamp{2ns});
     rest(OrderId{12}, Side::Sell, Price{18745}, Qty{40}, Timestamp{3ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                                 .total_qty = Qty{100}, .arrival_time = Timestamp{4ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{4ns},
                                  .time_in_force = TimeInForce::FOK}),
               SubmitResult::Filled);
 
@@ -197,14 +204,16 @@ TEST_F(FokBook, EveryOrderAtALevelCounts) {
 // trade is still trade 1.
 TEST_F(FokBook, AKilledFokLeavesNothingBehind) {
     rest_three_asks();
-    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18750},
-                                 .total_qty = Qty{100}, .arrival_time = Timestamp{4ns},
+    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18750}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{4ns},
                                  .time_in_force = TimeInForce::FOK}),
               SubmitResult::Cancelled);
     recorder.events.clear();
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                                 .total_qty = Qty{60}, .arrival_time = Timestamp{5ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{60},
+                                 .arrival_time = Timestamp{5ns}}),
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events,
@@ -217,8 +226,9 @@ TEST_F(FokBook, AKilledFokLeavesNothingBehind) {
 TEST_F(FokBook, TheSameOrderAsAnIocStillTrades) {
     rest_three_asks();
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18750},
-                                 .total_qty = Qty{100}, .arrival_time = Timestamp{4ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18750}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{4ns},
                                  .time_in_force = TimeInForce::IOC}),
               SubmitResult::Cancelled);
 

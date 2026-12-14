@@ -37,6 +37,7 @@ using orderbook::book::TimeInForce;
 using orderbook::book::Trade;
 
 using ::testing::ElementsAre;
+using test_utils::test_owner;
 
 class ClearBook : public test_utils::MatchingBook {
 protected:
@@ -46,8 +47,9 @@ protected:
         rest(OrderId{2}, Side::Buy, Price{18740}, Qty{50}, Timestamp{2ns});
         rest(OrderId{10}, Side::Sell, Price{18745}, Qty{75}, Timestamp{3ns});
         rest(OrderId{11}, Side::Sell, Price{18750}, Qty{30}, Timestamp{4ns});
-        ASSERT_EQ(book.submit_order({.id = OrderId{3}, .side = Side::Buy, .price = Price{18742},
-                                     .total_qty = Qty{20}, .arrival_time = Timestamp{5ns},
+        ASSERT_EQ(book.submit_order({.id = OrderId{3}, .owner = test_owner, .side = Side::Buy,
+                                     .price = Price{18742}, .total_qty = Qty{20},
+                                     .arrival_time = Timestamp{5ns},
                                      .time_in_force = TimeInForce::GFD}),
                   SubmitResult::Rested);
         recorder.events.clear();
@@ -112,14 +114,16 @@ TEST_F(ClearBook, TheSequenceNumberKeepsRunning) {
 // The book's own trade ids do not restart: the first trade after a clear is trade 2, not 1.
 TEST_F(ClearBook, TradeIdsKeepRunning) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{50}, Timestamp{1ns});
-    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                                 .total_qty = Qty{10}, .arrival_time = Timestamp{2ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{10},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::Filled);
     ASSERT_EQ(book.apply_clear(), std::size_t{1});
     rest(OrderId{20}, Side::Sell, Price{18745}, Qty{50}, Timestamp{3ns});
 
-    ASSERT_EQ(book.submit_order({.id = OrderId{2}, .side = Side::Buy, .price = Price{18745},
-                                 .total_qty = Qty{10}, .arrival_time = Timestamp{4ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{2}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{10},
+                                 .arrival_time = Timestamp{4ns}}),
               SubmitResult::Filled);
 
     ASSERT_GE(recorder.events.size(), 2U);
@@ -140,7 +144,7 @@ TEST(ClearSettings, TheProtectionBandStays) {
               ApplyAddResult::Accepted);
 
     // The limit is 18745 + 10 = 18755: the 60 trade, the 50 at 18760 are beyond it.
-    EXPECT_EQ(book.submit_order({.id = OrderId{2}, .side = Side::Buy,
+    EXPECT_EQ(book.submit_order({.id = OrderId{2}, .owner = test_owner, .side = Side::Buy,
                                  .order_type = OrderType::Market, .price = std::nullopt,
                                  .total_qty = Qty{100}, .arrival_time = Timestamp{4ns}}),
               SubmitResult::Cancelled);

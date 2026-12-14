@@ -27,6 +27,7 @@ enum class InvariantViolation : std::uint8_t {
 // What a trader asks submit_order for: the order before it meets the book.
 struct OrderRequest {
     core::OrderId id;
+    core::OwnerId owner;
     core::Side side;
     OrderType order_type{OrderType::Limit};
     std::optional<core::Price> price;   // a limit order's price; empty for a market order
@@ -36,9 +37,16 @@ struct OrderRequest {
     core::MarketDate expire_date{core::no_market_date};
 };
 
+// What a trader asks cancel_order for: which order, and which firm is asking.
+struct CancelRequest {
+    core::OrderId id;
+    core::OwnerId owner;
+};
+
 // What a trader asks modify_order for: the order's new terms; the side stays as it rests.
 struct ModifyRequest {
     core::OrderId id;
+    core::OwnerId owner;
     OrderType order_type{OrderType::Limit};
     std::optional<core::Price> price;
     core::Qty total_qty;
@@ -76,7 +84,7 @@ public:
 
     // Trader calls: requests that may trade.
     [[nodiscard]] SubmitResult submit_order(const OrderRequest& request);
-    [[nodiscard]] CancelResult cancel_order(core::OrderId id);
+    [[nodiscard]] CancelResult cancel_order(const CancelRequest& request);
     [[nodiscard]] ModifyResult modify_order(const ModifyRequest& request);
 
     // Venue call: the exchange's end-of-day routine, never a trader's request.

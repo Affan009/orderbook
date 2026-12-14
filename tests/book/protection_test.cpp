@@ -51,6 +51,7 @@ using orderbook::book::TimeInForce;
 using orderbook::book::Trade;
 
 using ::testing::ElementsAre;
+using test_utils::test_owner;
 
 // The widest band a PriceDelta can hold: adding it to any price would overflow without saturation.
 constexpr PriceDelta largest_band{std::numeric_limits<std::int64_t>::max()};
@@ -58,11 +59,13 @@ constexpr PriceDelta largest_band{std::numeric_limits<std::int64_t>::max()};
 // Like test_utils::MatchingBook, but the book is built with a protection band of 10 ticks.
 class ProtectedBook : public ::testing::Test {
 protected:
-    // Puts a resting order on a book through the book-builder entry, then forgets its event. The
-    // tests with another band build their own book on the same recorder.
+    // Puts a resting order on a book through the book-builder entry, owned by test_owner so a
+    // trader's modify can act on it, then forgets its event. The tests with another band build
+    // their own book on the same recorder.
     void rest_on(OrderBook& target, OrderId id, Side side, Price price, Qty open_qty,
                  Timestamp time) {
         ASSERT_EQ(target.apply_add(id, side, price, open_qty, time), ApplyAddResult::Accepted);
+        test_utils::set_owner(target, id, test_owner);
         recorder.events.clear();
     }
     void rest(OrderId id, Side side, Price price, Qty open_qty, Timestamp time) {
@@ -94,7 +97,7 @@ protected:
 TEST_F(ProtectedBook, ABuyStopsAtTheLimitAndTheRestIsCancelled) {
     rest_three_asks();
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
                                  .order_type = OrderType::Market, .price = std::nullopt,
                                  .total_qty = Qty{100}, .arrival_time = Timestamp{4ns}}),
               SubmitResult::Cancelled);
@@ -131,7 +134,7 @@ TEST_F(ProtectedBook, ASellStopsAtTheLimitAndTheRestIsCancelled) {
     rest(OrderId{11}, Side::Buy, Price{18735}, Qty{30}, Timestamp{2ns});
     rest(OrderId{12}, Side::Buy, Price{18731}, Qty{50}, Timestamp{3ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Sell,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Sell,
                                  .order_type = OrderType::Market, .price = std::nullopt,
                                  .total_qty = Qty{100}, .arrival_time = Timestamp{4ns}}),
               SubmitResult::Cancelled);
@@ -169,7 +172,7 @@ TEST_F(ProtectedBook, APriceExactlyAtTheLimitTrades) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{60}, Timestamp{1ns});
     rest(OrderId{11}, Side::Sell, Price{18755}, Qty{50}, Timestamp{2ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
                                  .order_type = OrderType::Market, .price = std::nullopt,
                                  .total_qty = Qty{100}, .arrival_time = Timestamp{3ns}}),
               SubmitResult::Filled);
@@ -204,7 +207,7 @@ TEST_F(ProtectedBook, RunningOutWithinTheLimitIsNoLiquidity) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{60}, Timestamp{1ns});
     rest(OrderId{11}, Side::Sell, Price{18750}, Qty{30}, Timestamp{2ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
                                  .order_type = OrderType::Market, .price = std::nullopt,
                                  .total_qty = Qty{100}, .arrival_time = Timestamp{3ns}}),
               SubmitResult::Cancelled);
@@ -236,7 +239,7 @@ TEST_F(ProtectedBook, RunningOutWithinTheLimitIsNoLiquidity) {
 // An empty other side has no best price to measure from. Nothing can trade either way, so the order
 // ends with NoLiquidity and all of it unfilled.
 TEST_F(ProtectedBook, AnEmptyOtherSideIsNoLiquidity) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
                                  .order_type = OrderType::Market, .price = std::nullopt,
                                  .total_qty = Qty{100}, .arrival_time = Timestamp{1ns}}),
               SubmitResult::Cancelled);
@@ -259,7 +262,7 @@ TEST_F(ProtectedBook, AnEmptyOtherSideIsNoLiquidity) {
 TEST_F(ProtectedBook, AMarketFokFillsWhenTheLimitHoldsEnough) {
     rest_three_asks();
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
                                  .order_type = OrderType::Market, .price = std::nullopt,
                                  .total_qty = Qty{90}, .arrival_time = Timestamp{4ns},
                                  .time_in_force = TimeInForce::FOK}),
@@ -293,7 +296,7 @@ TEST_F(ProtectedBook, AMarketFokFillsWhenTheLimitHoldsEnough) {
 TEST_F(ProtectedBook, AMarketFokIsKilledWhenOnlyTheWholeSideHoldsEnough) {
     rest_three_asks();
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
                                  .order_type = OrderType::Market, .price = std::nullopt,
                                  .total_qty = Qty{100}, .arrival_time = Timestamp{4ns},
                                  .time_in_force = TimeInForce::FOK}),
@@ -321,9 +324,9 @@ TEST_F(ProtectedBook, AModifyToAMarketOrderStopsAtTheLimit) {
     rest_three_asks();
     rest(OrderId{1}, Side::Buy, Price{18740}, Qty{100}, Timestamp{4ns});
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .order_type = OrderType::Market,
-                                 .price = std::nullopt, .total_qty = Qty{100},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .owner = test_owner,
+                                 .order_type = OrderType::Market, .price = std::nullopt,
+                                 .total_qty = Qty{100}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::Cancelled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -360,8 +363,9 @@ TEST_F(ProtectedBook, AModifyToAMarketOrderStopsAtTheLimit) {
 TEST_F(ProtectedBook, ALimitOrderIsNotStoppedByTheBand) {
     rest_three_asks();
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18760},
-                                 .total_qty = Qty{100}, .arrival_time = Timestamp{4ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18760}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{4ns}}),
               SubmitResult::Filled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -402,7 +406,7 @@ TEST_F(ProtectedBook, ABandOfZeroTradesOnlyAtTheBestPrice) {
     rest_on(best_only, OrderId{10}, Side::Sell, Price{18745}, Qty{60}, Timestamp{1ns});
     rest_on(best_only, OrderId{11}, Side::Sell, Price{18750}, Qty{30}, Timestamp{2ns});
 
-    EXPECT_EQ(best_only.submit_order({.id = OrderId{1}, .side = Side::Buy,
+    EXPECT_EQ(best_only.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
                                       .order_type = OrderType::Market, .price = std::nullopt,
                                       .total_qty = Qty{100}, .arrival_time = Timestamp{3ns}}),
               SubmitResult::Cancelled);
@@ -435,7 +439,7 @@ TEST_F(ProtectedBook, AHugeBandSaturatesInsteadOfOverflowingForABuy) {
     rest_on(wide, OrderId{11}, Side::Sell, Price{18750}, Qty{30}, Timestamp{2ns});
     rest_on(wide, OrderId{12}, Side::Sell, Price{18760}, Qty{50}, Timestamp{3ns});
 
-    EXPECT_EQ(wide.submit_order({.id = OrderId{1}, .side = Side::Buy,
+    EXPECT_EQ(wide.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
                                  .order_type = OrderType::Market, .price = std::nullopt,
                                  .total_qty = Qty{100}, .arrival_time = Timestamp{4ns}}),
               SubmitResult::Filled);
@@ -453,7 +457,7 @@ TEST_F(ProtectedBook, AHugeBandSaturatesInsteadOfOverflowingForASell) {
     rest_on(wide, OrderId{10}, Side::Buy, Price{-100}, Qty{40}, Timestamp{1ns});
     rest_on(wide, OrderId{11}, Side::Buy, Price{-200}, Qty{30}, Timestamp{2ns});
 
-    EXPECT_EQ(wide.submit_order({.id = OrderId{1}, .side = Side::Sell,
+    EXPECT_EQ(wide.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Sell,
                                  .order_type = OrderType::Market, .price = std::nullopt,
                                  .total_qty = Qty{50}, .arrival_time = Timestamp{3ns}}),
               SubmitResult::Filled);

@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include "orderbook/book/order_book.hpp"
+#include "test_utils.hpp"
 
 using namespace std::chrono_literals;
 using namespace orderbook::core;
@@ -12,18 +13,8 @@ using orderbook::book::OrderBook;
 using orderbook::book::SubmitResult;
 using orderbook::book::TimeInForce;
 
-// ---------- Test-only access to the book's private storage ----------
-// OrderBook declares `friend struct OrderBookTestAccess;`. Only these tests use it, to break
-// the book on purpose and prove the checker notices. Production code never touches it.
-namespace orderbook::book {
-struct OrderBookTestAccess {
-    static auto& bids(OrderBook& book) { return book.bids_; }
-    static auto& asks(OrderBook& book) { return book.asks_; }
-    static auto& orders_by_id(OrderBook& book) { return book.orders_by_id_; }
-};
-} // namespace orderbook::book
-
 using orderbook::book::OrderBookTestAccess;
+using test_utils::test_owner;
 
 namespace {
 
@@ -166,13 +157,14 @@ constexpr MarketDate december_18{std::chrono::year{2026}, std::chrono::month{12}
 
 // GTC (#1-#3 and #10, from the feed), GFD and GTD all rest healthily side by side.
 TEST_F(InvariantBook, HealthyWithEveryTimeInForceThatRests) {
-    ASSERT_EQ(book.submit_order({.id = OrderId{20}, .side = Side::Buy, .price = Price{18730},
-                                 .total_qty = Qty{10}, .arrival_time = Timestamp{5ns},
+    ASSERT_EQ(book.submit_order({.id = OrderId{20}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18730}, .total_qty = Qty{10},
+                                 .arrival_time = Timestamp{5ns},
                                  .time_in_force = TimeInForce::GFD}),
               SubmitResult::Rested);
-    ASSERT_EQ(book.submit_order({.id = OrderId{21}, .side = Side::Sell, .price = Price{18750},
-                                 .total_qty = Qty{10}, .arrival_time = Timestamp{6ns},
-                                 .time_in_force = TimeInForce::GTD,
+    ASSERT_EQ(book.submit_order({.id = OrderId{21}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18750}, .total_qty = Qty{10},
+                                 .arrival_time = Timestamp{6ns}, .time_in_force = TimeInForce::GTD,
                                  .expire_date = december_18}),
               SubmitResult::Rested);
     expect_healthy(book);
@@ -190,9 +182,9 @@ TEST_F(InvariantBook, ReportsFokOrderRestingInAsks) {
 
 // A GTD bid that has lost its date.
 TEST_F(InvariantBook, ReportsGtdOrderWithoutADate) {
-    ASSERT_EQ(book.submit_order({.id = OrderId{20}, .side = Side::Buy, .price = Price{18730},
-                                 .total_qty = Qty{10}, .arrival_time = Timestamp{5ns},
-                                 .time_in_force = TimeInForce::GTD,
+    ASSERT_EQ(book.submit_order({.id = OrderId{20}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18730}, .total_qty = Qty{10},
+                                 .arrival_time = Timestamp{5ns}, .time_in_force = TimeInForce::GTD,
                                  .expire_date = december_18}),
               SubmitResult::Rested);
     OrderBookTestAccess::orders_by_id(book).at(OrderId{20})->expire_date = no_market_date;
@@ -207,8 +199,9 @@ TEST_F(InvariantBook, ReportsGtcOrderWithADate) {
 
 // A GFD bid that has gained a date.
 TEST_F(InvariantBook, ReportsGfdOrderWithADate) {
-    ASSERT_EQ(book.submit_order({.id = OrderId{20}, .side = Side::Buy, .price = Price{18730},
-                                 .total_qty = Qty{10}, .arrival_time = Timestamp{5ns},
+    ASSERT_EQ(book.submit_order({.id = OrderId{20}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18730}, .total_qty = Qty{10},
+                                 .arrival_time = Timestamp{5ns},
                                  .time_in_force = TimeInForce::GFD}),
               SubmitResult::Rested);
     OrderBookTestAccess::orders_by_id(book).at(OrderId{20})->expire_date = december_18;

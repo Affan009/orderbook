@@ -1,5 +1,6 @@
 #include <chrono>
 #include <cstdint>
+#include <initializer_list>
 #include <map>
 #include <ostream>
 #include <type_traits>
@@ -39,6 +40,7 @@ using orderbook::book::SubmitResult;
 using orderbook::book::Trade;
 
 using test_utils::RecordingListener;
+using test_utils::test_owner;
 
 // ---------- Shared setup ----------
 // A book with a recording listener attached and no orders. The listener is declared first so it
@@ -618,40 +620,49 @@ TEST(EventStream, MirrorStaysExactThroughSubmits) {
     ASSERT_EQ(book.apply_add(OrderId{1}, Side::Buy, Price{18742}, Qty{100}, Timestamp{3ns}),
               ApplyAddResult::Accepted);
     check();
-    ASSERT_EQ(book.submit_order({.id = OrderId{2}, .side = Side::Buy, .price = Price{18743},
-                           .total_qty = Qty{40}, .arrival_time = Timestamp{4ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{2}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18743}, .total_qty = Qty{40},
+                                 .arrival_time = Timestamp{4ns}}),
               SubmitResult::Rested);
     check();
-    ASSERT_EQ(book.submit_order({.id = OrderId{3}, .side = Side::Buy, .price = Price{18745},
-                           .total_qty = Qty{30}, .arrival_time = Timestamp{5ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{3}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{30},
+                                 .arrival_time = Timestamp{5ns}}),
               SubmitResult::Filled);
     check();
-    ASSERT_EQ(book.submit_order({.id = OrderId{4}, .side = Side::Buy, .price = Price{18745},
-                           .total_qty = Qty{45}, .arrival_time = Timestamp{6ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{4}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{45},
+                                 .arrival_time = Timestamp{6ns}}),
               SubmitResult::Filled);
     check();
-    ASSERT_EQ(book.submit_order({.id = OrderId{5}, .side = Side::Buy, .price = Price{18747},
-                           .total_qty = Qty{80}, .arrival_time = Timestamp{7ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{5}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18747}, .total_qty = Qty{80},
+                                 .arrival_time = Timestamp{7ns}}),
               SubmitResult::PartiallyFilled);
     check();
-    ASSERT_EQ(book.submit_order({.id = OrderId{6}, .side = Side::Sell, .price = Price{18744},
-                           .total_qty = Qty{10}, .arrival_time = Timestamp{8ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{6}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18744}, .total_qty = Qty{10},
+                                 .arrival_time = Timestamp{8ns}}),
               SubmitResult::Filled);
     check();
-    ASSERT_EQ(book.submit_order({.id = OrderId{7}, .side = Side::Sell, .price = Price{18740},
-                           .total_qty = Qty{0}, .arrival_time = Timestamp{9ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{7}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18740}, .total_qty = Qty{0},
+                                 .arrival_time = Timestamp{9ns}}),
               SubmitResult::ZeroQuantity);
     check();
-    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Sell, .price = Price{18741},
-                           .total_qty = Qty{5}, .arrival_time = Timestamp{10ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18741}, .total_qty = Qty{5},
+                                 .arrival_time = Timestamp{10ns}}),
               SubmitResult::DuplicateOrderId);
     check();
-    ASSERT_EQ(book.submit_order({.id = OrderId{8}, .side = Side::Sell, .price = Price{18748},
-                           .total_qty = Qty{5}, .arrival_time = Timestamp{11ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{8}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18748}, .total_qty = Qty{5},
+                                 .arrival_time = Timestamp{11ns}}),
               SubmitResult::Rested);
     check();
-    ASSERT_EQ(book.submit_order({.id = OrderId{9}, .side = Side::Sell, .price = Price{18747},
-                           .total_qty = Qty{20}, .arrival_time = Timestamp{12ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{9}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18747}, .total_qty = Qty{20},
+                                 .arrival_time = Timestamp{12ns}}),
               SubmitResult::Filled);
     check();
 }
@@ -691,36 +702,40 @@ TEST(EventStream, MirrorStaysExactThroughModifies) {
     ASSERT_EQ(book.apply_add(OrderId{2}, Side::Buy, Price{18743}, Qty{40}, Timestamp{4ns}),
               ApplyAddResult::Accepted);
     check();
-    ASSERT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18742}, .total_qty = Qty{60},
-                                 .arrival_time = Timestamp{5ns}}),
+    // The modifies below are a trader's: the four orders become test_owner's.
+    for (const OrderId id : {OrderId{10}, OrderId{11}, OrderId{1}, OrderId{2}}) {
+        test_utils::set_owner(book, id, test_owner);
+    }
+    ASSERT_EQ(book.modify_order({.id = OrderId{1}, .owner = test_owner, .price = Price{18742},
+                                 .total_qty = Qty{60}, .arrival_time = Timestamp{5ns}}),
               ModifyResult::KeptPriority);
     check();
-    ASSERT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18742}, .total_qty = Qty{60},
-                                 .arrival_time = Timestamp{6ns}}),
+    ASSERT_EQ(book.modify_order({.id = OrderId{1}, .owner = test_owner, .price = Price{18742},
+                                 .total_qty = Qty{60}, .arrival_time = Timestamp{6ns}}),
               ModifyResult::Unchanged);
     check();
-    ASSERT_EQ(book.modify_order({.id = OrderId{2}, .price = Price{18743}, .total_qty = Qty{90},
-                                 .arrival_time = Timestamp{7ns}}),
+    ASSERT_EQ(book.modify_order({.id = OrderId{2}, .owner = test_owner, .price = Price{18743},
+                                 .total_qty = Qty{90}, .arrival_time = Timestamp{7ns}}),
               ModifyResult::LostPriority);
     check();
-    ASSERT_EQ(book.modify_order({.id = OrderId{2}, .price = Price{18745}, .total_qty = Qty{90},
-                                 .arrival_time = Timestamp{8ns}}),
+    ASSERT_EQ(book.modify_order({.id = OrderId{2}, .owner = test_owner, .price = Price{18745},
+                                 .total_qty = Qty{90}, .arrival_time = Timestamp{8ns}}),
               ModifyResult::PartiallyFilled);
     check();
-    ASSERT_EQ(book.modify_order({.id = OrderId{11}, .price = Price{18745}, .total_qty = Qty{50},
-                                 .arrival_time = Timestamp{9ns}}),
+    ASSERT_EQ(book.modify_order({.id = OrderId{11}, .owner = test_owner, .price = Price{18745},
+                                 .total_qty = Qty{50}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::PartiallyFilled);
     check();
-    ASSERT_EQ(book.modify_order({.id = OrderId{11}, .price = Price{18742}, .total_qty = Qty{35},
-                                 .arrival_time = Timestamp{10ns}}),
+    ASSERT_EQ(book.modify_order({.id = OrderId{11}, .owner = test_owner, .price = Price{18742},
+                                 .total_qty = Qty{35}, .arrival_time = Timestamp{10ns}}),
               ModifyResult::Filled);
     check();
-    ASSERT_EQ(book.modify_order({.id = OrderId{99}, .price = Price{18742}, .total_qty = Qty{10},
-                                 .arrival_time = Timestamp{11ns}}),
+    ASSERT_EQ(book.modify_order({.id = OrderId{99}, .owner = test_owner, .price = Price{18742},
+                                 .total_qty = Qty{10}, .arrival_time = Timestamp{11ns}}),
               ModifyResult::UnknownOrderId);
     check();
-    ASSERT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18742}, .total_qty = Qty{0},
-                                 .arrival_time = Timestamp{12ns}}),
+    ASSERT_EQ(book.modify_order({.id = OrderId{1}, .owner = test_owner, .price = Price{18742},
+                                 .total_qty = Qty{0}, .arrival_time = Timestamp{12ns}}),
               ModifyResult::ZeroQuantity);
     check();
 }
@@ -815,8 +830,10 @@ TEST_F(EventBook, CancelOrderSendsTheSameEventsAsApplyCancel) {
               ApplyAddResult::Accepted);
     ASSERT_EQ(feed_book.apply_add(OrderId{1}, Side::Sell, Price{18745}, Qty{40}, Timestamp{1ns}),
               ApplyAddResult::Accepted);
+    // The trader's order; feed_book's #1 has no owner.
+    test_utils::set_owner(book, OrderId{1}, test_owner);
 
-    ASSERT_EQ(book.cancel_order(OrderId{1}), CancelResult::Cancelled);
+    ASSERT_EQ(book.cancel_order({.id = OrderId{1}, .owner = test_owner}), CancelResult::Cancelled);
     ASSERT_EQ(feed_book.apply_cancel(OrderId{1}), ApplyCancelResult::Cancelled);
 
     const std::vector<BookEvent> expected{
@@ -832,7 +849,8 @@ TEST_F(EventBook, CancelOrderSendsTheSameEventsAsApplyCancel) {
 }
 
 TEST_F(EventBook, RejectedCancelOrderNamesTheTraderCall) {
-    ASSERT_EQ(book.cancel_order(OrderId{99}), CancelResult::UnknownOrderId);
+    ASSERT_EQ(book.cancel_order({.id = OrderId{99}, .owner = test_owner}),
+              CancelResult::UnknownOrderId);
 
     const std::vector<BookEvent> expected{
         OrderRejected{.seq = SeqNum{1}, .operation = Operation::Cancel, .id = OrderId{99},
@@ -845,12 +863,13 @@ TEST_F(EventBook, RejectedCancelOrderNamesTheTraderCall) {
 TEST_F(EventBook, CancelOrderRemovesWhatASubmitLeftResting) {
     ASSERT_EQ(book.apply_add(OrderId{1}, Side::Sell, Price{18745}, Qty{30}, Timestamp{1ns}),
               ApplyAddResult::Accepted);
-    ASSERT_EQ(book.submit_order({.id = OrderId{2}, .side = Side::Buy, .price = Price{18745},
-                                 .total_qty = Qty{100}, .arrival_time = Timestamp{2ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{2}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::PartiallyFilled);
     recorder.events.clear();
 
-    ASSERT_EQ(book.cancel_order(OrderId{2}), CancelResult::Cancelled);
+    ASSERT_EQ(book.cancel_order({.id = OrderId{2}, .owner = test_owner}), CancelResult::Cancelled);
 
     const std::vector<BookEvent> expected{
         OrderRemoved{.seq = SeqNum{6}, .id = OrderId{2}, .side = Side::Buy, .price = Price{18745},

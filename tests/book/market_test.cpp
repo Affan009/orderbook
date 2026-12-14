@@ -37,6 +37,7 @@ using orderbook::book::TimeInForce;
 using orderbook::book::Trade;
 
 using ::testing::ElementsAre;
+using test_utils::test_owner;
 
 class MarketBook : public test_utils::MatchingBook {
 protected:
@@ -55,7 +56,7 @@ protected:
 TEST_F(MarketBook, BuySweepsAsFarAsItNeeds) {
     rest_three_asks();
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
                                  .order_type = OrderType::Market, .price = std::nullopt,
                                  .total_qty = Qty{100}, .arrival_time = Timestamp{4ns}}),
               SubmitResult::Filled);
@@ -97,7 +98,7 @@ TEST_F(MarketBook, SellTakesTheWholeSideAndTheRestIsCancelled) {
     rest(OrderId{10}, Side::Buy, Price{18742}, Qty{40}, Timestamp{1ns});
     rest(OrderId{11}, Side::Buy, Price{18740}, Qty{30}, Timestamp{2ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Sell,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Sell,
                                  .order_type = OrderType::Market, .price = std::nullopt,
                                  .total_qty = Qty{100}, .arrival_time = Timestamp{3ns},
                                  .time_in_force = TimeInForce::IOC}),
@@ -133,7 +134,7 @@ TEST_F(MarketBook, SellTakesTheWholeSideAndTheRestIsCancelled) {
 TEST_F(MarketBook, AGtcMarketOrderNeverRests) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{60}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
                                  .order_type = OrderType::Market, .price = std::nullopt,
                                  .total_qty = Qty{100}, .arrival_time = Timestamp{2ns},
                                  .time_in_force = TimeInForce::GTC}),
@@ -160,7 +161,7 @@ TEST_F(MarketBook, AGtcMarketOrderNeverRests) {
 
 // The other side is empty: nothing trades, the order is accepted and ends at once.
 TEST_F(MarketBook, IntoAnEmptyBookEndsWithNothingTraded) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
                                  .order_type = OrderType::Market, .price = std::nullopt,
                                  .total_qty = Qty{100}, .arrival_time = Timestamp{1ns}}),
               SubmitResult::Cancelled);
@@ -184,7 +185,7 @@ TEST_F(MarketBook, AFokFillsAtAnyPriceWhenTheSideHoldsEnough) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{60}, Timestamp{1ns});
     rest(OrderId{11}, Side::Sell, Price{19500}, Qty{500}, Timestamp{2ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
                                  .order_type = OrderType::Market, .price = std::nullopt,
                                  .total_qty = Qty{100}, .arrival_time = Timestamp{3ns},
                                  .time_in_force = TimeInForce::FOK}),
@@ -217,7 +218,7 @@ TEST_F(MarketBook, AFokFillsAtAnyPriceWhenTheSideHoldsEnough) {
 TEST_F(MarketBook, AFokIsKilledWhenTheWholeSideHoldsTooLittle) {
     rest_three_asks();
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
                                  .order_type = OrderType::Market, .price = std::nullopt,
                                  .total_qty = Qty{150}, .arrival_time = Timestamp{4ns},
                                  .time_in_force = TimeInForce::FOK}),
@@ -244,7 +245,7 @@ TEST_F(MarketBook, AFokIsKilledWhenTheWholeSideHoldsTooLittle) {
 TEST_F(MarketBook, AMarketOrderWithAPriceIsRefused) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{60}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
                                  .order_type = OrderType::Market, .price = Price{18745},
                                  .total_qty = Qty{60}, .arrival_time = Timestamp{2ns}}),
               SubmitResult::MarketWithPrice);
@@ -262,8 +263,9 @@ TEST_F(MarketBook, AMarketOrderWithAPriceIsRefused) {
 TEST_F(MarketBook, ALimitOrderWithoutAPriceIsRefused) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{60}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = std::nullopt,
-                                 .total_qty = Qty{60}, .arrival_time = Timestamp{2ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = std::nullopt, .total_qty = Qty{60},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::MissingPrice);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -280,8 +282,9 @@ TEST_F(MarketBook, ALimitOrderWithoutAPriceIsRefused) {
 // A request that does not set an order type is a limit order, and its accepted event says so
 // (it sets no time in force either, so that is GFD).
 TEST_F(MarketBook, ARequestWithoutAnOrderTypeIsALimitOrder) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18740},
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{1ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18740}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{1ns}}),
               SubmitResult::Rested);
 
     EXPECT_THAT(recorder.events, ElementsAre(

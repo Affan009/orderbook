@@ -36,6 +36,7 @@ using orderbook::book::SubmitResult;
 using orderbook::book::TimeInForce;
 
 using ::testing::ElementsAre;
+using test_utils::test_owner;
 
 namespace {
 
@@ -44,8 +45,9 @@ constexpr MarketDate date(int y, unsigned m, unsigned d) {
     return MarketDate{std::chrono::year{y}, std::chrono::month{m}, std::chrono::day{d}};
 }
 
-// Storing validity must not grow a resting order past its size before 3.10a.
-static_assert(sizeof(Order) <= 48, "time in force and expire date must fit Order's spare bytes");
+// A resting order's size is a choice: time in force and expire date fit its spare bytes (3.10a);
+// the owner (decision 0029) grew it to 56. Growing it again needs a decision.
+static_assert(sizeof(Order) <= 56, "a resting order must not grow past 56 bytes");
 // The empty date is the standard library's empty value, which is never a real date.
 static_assert(no_market_date == std::chrono::year_month_day{});
 static_assert(!no_market_date.ok());
@@ -58,9 +60,9 @@ class ValidityBook : public test_utils::MatchingBook {};
 
 // A GTD buy with a date rests, and the stored order keeps both its time in force and its date.
 TEST_F(ValidityBook, AGtdOrderWithADateRestsAndKeepsItsDate) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18740},
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{1ns},
-                                 .time_in_force = TimeInForce::GTD,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18740}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{1ns}, .time_in_force = TimeInForce::GTD,
                                  .expire_date = date(2026, 12, 18)}),
               SubmitResult::Rested);
 
@@ -81,12 +83,14 @@ TEST_F(ValidityBook, AGtdOrderWithADateRestsAndKeepsItsDate) {
 
 // GFD and GTC orders rest with their time in force and no date at all.
 TEST_F(ValidityBook, GfdAndGtcOrdersRestWithNoDate) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18740},
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{1ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18740}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{1ns},
                                  .time_in_force = TimeInForce::GFD}),
               SubmitResult::Rested);
-    EXPECT_EQ(book.submit_order({.id = OrderId{2}, .side = Side::Sell, .price = Price{18750},
-                                 .total_qty = Qty{30}, .arrival_time = Timestamp{2ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{2}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18750}, .total_qty = Qty{30},
+                                 .arrival_time = Timestamp{2ns},
                                  .time_in_force = TimeInForce::GTC}),
               SubmitResult::Rested);
 
@@ -103,8 +107,9 @@ TEST_F(ValidityBook, GfdAndGtcOrdersRestWithNoDate) {
 
 // A GFD order's accepted event carries the empty date.
 TEST_F(ValidityBook, AGfdOrdersAcceptedEventHasNoDate) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18740},
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{1ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18740}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{1ns},
                                  .time_in_force = TimeInForce::GFD}),
               SubmitResult::Rested);
 
@@ -120,8 +125,9 @@ TEST_F(ValidityBook, AGfdOrdersAcceptedEventHasNoDate) {
 
 // A request that names no time in force rests as GFD with no date (the default, 0027).
 TEST_F(ValidityBook, ARequestWithoutATimeInForceIsStoredAsGfd) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18740},
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{1ns}}),
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18740}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{1ns}}),
               SubmitResult::Rested);
 
     const std::optional<Order> order = book.find_order(OrderId{1});
@@ -134,9 +140,9 @@ TEST_F(ValidityBook, ARequestWithoutATimeInForceIsStoredAsGfd) {
 TEST_F(ValidityBook, WhatIsLeftOfAGtdOrderRestsWithItsDate) {
     rest(OrderId{10}, Side::Sell, Price{18745}, Qty{60}, Timestamp{1ns});
 
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                                 .total_qty = Qty{100}, .arrival_time = Timestamp{2ns},
-                                 .time_in_force = TimeInForce::GTD,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{100},
+                                 .arrival_time = Timestamp{2ns}, .time_in_force = TimeInForce::GTD,
                                  .expire_date = date(2026, 12, 18)}),
               SubmitResult::PartiallyFilled);
 
@@ -151,22 +157,22 @@ TEST_F(ValidityBook, WhatIsLeftOfAGtdOrderRestsWithItsDate) {
 // A modify never changes how long an order lives (0027: no time in force change by modify),
 // whether it keeps its place (smaller quantity) or loses it (new price).
 TEST_F(ValidityBook, AModifyKeepsTheTimeInForceAndDate) {
-    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18740},
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{1ns},
-                                 .time_in_force = TimeInForce::GTD,
+    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18740}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{1ns}, .time_in_force = TimeInForce::GTD,
                                  .expire_date = date(2026, 12, 18)}),
               SubmitResult::Rested);
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18740}, .total_qty = Qty{40},
-                                 .arrival_time = Timestamp{2ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .owner = test_owner, .price = Price{18740},
+                                 .total_qty = Qty{40}, .arrival_time = Timestamp{2ns}}),
               ModifyResult::KeptPriority);
     std::optional<Order> order = book.find_order(OrderId{1});
     ASSERT_TRUE(order.has_value());
     EXPECT_EQ(order->time_in_force, TimeInForce::GTD);
     EXPECT_EQ(order->expire_date, date(2026, 12, 18));
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18735}, .total_qty = Qty{40},
-                                 .arrival_time = Timestamp{3ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .owner = test_owner, .price = Price{18735},
+                                 .total_qty = Qty{40}, .arrival_time = Timestamp{3ns}}),
               ModifyResult::LostPriority);
     order = book.find_order(OrderId{1});
     ASSERT_TRUE(order.has_value());
@@ -190,8 +196,9 @@ TEST_F(ValidityBook, AFeedOrderIsStoredAsGtcWithNoDate) {
 
 // GTD with no date: refused, nothing accepted, nothing rests.
 TEST_F(ValidityBook, AGtdOrderWithoutADateIsRefused) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18740},
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{1ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18740}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{1ns},
                                  .time_in_force = TimeInForce::GTD}),
               SubmitResult::MissingExpireDate);
 
@@ -205,28 +212,28 @@ TEST_F(ValidityBook, AGtdOrderWithoutADateIsRefused) {
 
 // GTD with the empty date written out is the same as no date: missing, not invalid.
 TEST_F(ValidityBook, AGtdOrderWithTheEmptyDateIsMissingNotInvalid) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18740},
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{1ns},
-                                 .time_in_force = TimeInForce::GTD,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18740}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{1ns}, .time_in_force = TimeInForce::GTD,
                                  .expire_date = no_market_date}),
               SubmitResult::MissingExpireDate);
 }
 
 // A date on any order that is not GTD is refused: GFD, GTC and IOC alike.
 TEST_F(ValidityBook, ADateOnAnOrderThatIsNotGtdIsRefused) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18740},
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{1ns},
-                                 .time_in_force = TimeInForce::GFD,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18740}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{1ns}, .time_in_force = TimeInForce::GFD,
                                  .expire_date = date(2026, 12, 18)}),
               SubmitResult::DateWithoutGtd);
-    EXPECT_EQ(book.submit_order({.id = OrderId{2}, .side = Side::Buy, .price = Price{18740},
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{2ns},
-                                 .time_in_force = TimeInForce::GTC,
+    EXPECT_EQ(book.submit_order({.id = OrderId{2}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18740}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{2ns}, .time_in_force = TimeInForce::GTC,
                                  .expire_date = date(2026, 12, 18)}),
               SubmitResult::DateWithoutGtd);
-    EXPECT_EQ(book.submit_order({.id = OrderId{3}, .side = Side::Buy, .price = Price{18740},
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{3ns},
-                                 .time_in_force = TimeInForce::IOC,
+    EXPECT_EQ(book.submit_order({.id = OrderId{3}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18740}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{3ns}, .time_in_force = TimeInForce::IOC,
                                  .expire_date = date(2026, 12, 18)}),
               SubmitResult::DateWithoutGtd);
 
@@ -244,9 +251,9 @@ TEST_F(ValidityBook, ADateOnAnOrderThatIsNotGtdIsRefused) {
 
 // 30 February is not a date: refused.
 TEST_F(ValidityBook, AnImpossibleDateIsRefused) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18740},
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{1ns},
-                                 .time_in_force = TimeInForce::GTD,
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18740}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{1ns}, .time_in_force = TimeInForce::GTD,
                                  .expire_date = date(2027, 2, 30)}),
               SubmitResult::InvalidExpireDate);
 
@@ -260,8 +267,9 @@ TEST_F(ValidityBook, AnImpossibleDateIsRefused) {
 
 // Two things wrong at once: the price check comes first, so the refusal names the price.
 TEST_F(ValidityBook, AMissingPriceIsReportedBeforeAMissingDate) {
-    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = std::nullopt,
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{1ns},
+    EXPECT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = std::nullopt, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{1ns},
                                  .time_in_force = TimeInForce::GTD}),
               SubmitResult::MissingPrice);
 

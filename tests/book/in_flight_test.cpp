@@ -40,6 +40,7 @@ using orderbook::book::Trade;
 
 // Named one by one rather than `using namespace ::testing` (see submit_test.cpp).
 using ::testing::ElementsAre;
+using test_utils::test_owner;
 
 // ---------- Shared setup ----------
 class InFlightBook : public test_utils::MatchingBook {
@@ -47,9 +48,8 @@ protected:
     // A buyer takes `total_qty` from the best ask at `price`, through submit; its events are
     // forgotten.
     void buy(OrderId id, Price price, Qty total_qty, Timestamp time) {
-        ASSERT_EQ(book.submit_order({.id = id, .side = Side::Buy, .price = price,
-                                     .total_qty = total_qty,
-                                     .arrival_time = time}),
+        ASSERT_EQ(book.submit_order({.id = id, .owner = test_owner, .side = Side::Buy,
+                                     .price = price, .total_qty = total_qty, .arrival_time = time}),
                   SubmitResult::Filled);
         recorder.events.clear();
     }
@@ -62,8 +62,9 @@ protected:
 
 TEST_F(InFlightBook, NewOrdersStartWithNothingExecuted) {
     rest(OrderId{7}, Side::Sell, Price{18745}, Qty{100}, Timestamp{1ns});
-    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18742},
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{2ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18742}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::Rested);
 
     EXPECT_EQ(executed(OrderId{7}), Qty{0});
@@ -85,8 +86,9 @@ TEST_F(InFlightBook, FillsAgainstAMakerAddUp) {
 TEST_F(InFlightBook, AnIncomingOrderRestsWithWhatItAlreadyTraded) {
     rest(OrderId{7}, Side::Sell, Price{18745}, Qty{30}, Timestamp{1ns});
 
-    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .side = Side::Buy, .price = Price{18745},
-                                 .total_qty = Qty{50}, .arrival_time = Timestamp{2ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{1}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{18745}, .total_qty = Qty{50},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::PartiallyFilled);
 
     EXPECT_EQ(open(OrderId{1}), Qty{20});
@@ -112,8 +114,8 @@ TEST_F(InFlightBook, ReductionsDoNotCount) {
     rest(OrderId{7}, Side::Sell, Price{18745}, Qty{100}, Timestamp{1ns});
 
     ASSERT_EQ(book.apply_reduce(OrderId{7}, Qty{30}), ApplyReduceResult::Reduced);
-    ASSERT_EQ(book.modify_order({.id = OrderId{7}, .price = Price{18745}, .total_qty = Qty{50},
-                                 .arrival_time = Timestamp{9ns}}),
+    ASSERT_EQ(book.modify_order({.id = OrderId{7}, .owner = test_owner, .price = Price{18745},
+                                 .total_qty = Qty{50}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::KeptPriority);
 
     EXPECT_EQ(open(OrderId{7}), Qty{50});
@@ -126,8 +128,8 @@ TEST_F(InFlightBook, ATraderModifyKeepsExecuted) {
     rest(OrderId{7}, Side::Sell, Price{18745}, Qty{100}, Timestamp{1ns});
     buy(OrderId{3}, Price{18745}, Qty{40}, Timestamp{2ns});
 
-    ASSERT_EQ(book.modify_order({.id = OrderId{7}, .price = Price{18746}, .total_qty = Qty{100},
-                                 .arrival_time = Timestamp{9ns}}),
+    ASSERT_EQ(book.modify_order({.id = OrderId{7}, .owner = test_owner, .price = Price{18746},
+                                 .total_qty = Qty{100}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::LostPriority);
 
     EXPECT_EQ(book.find_order(OrderId{7})->price, Price{18746});
@@ -164,13 +166,14 @@ TEST_F(InFlightBook, AFeedReplaceStartsANewCount) {
 // buy all 30 of ask 7, and 30 rest. Executed is the old 40 plus the new 30.
 TEST_F(InFlightBook, ACrossingModifyAddsItsNewFillsToTheOldOnes) {
     rest(OrderId{1}, Side::Buy, Price{18742}, Qty{100}, Timestamp{1ns});
-    ASSERT_EQ(book.submit_order({.id = OrderId{5}, .side = Side::Sell, .price = Price{18742},
-                                 .total_qty = Qty{40}, .arrival_time = Timestamp{2ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{5}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18742}, .total_qty = Qty{40},
+                                 .arrival_time = Timestamp{2ns}}),
               SubmitResult::Filled);
     rest(OrderId{7}, Side::Sell, Price{18745}, Qty{30}, Timestamp{3ns});
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .price = Price{18745}, .total_qty = Qty{100},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{1}, .owner = test_owner, .price = Price{18745},
+                                 .total_qty = Qty{100}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::PartiallyFilled);
 
     // Setup used seq 1 (rest), 2-5 (the sell: accepted, trade 1, reduced, ended), 6 (rest).
@@ -203,8 +206,8 @@ TEST_F(InFlightBook, ModifyAfterAFillLeavesTheTotalMinusWhatTraded) {
     rest(OrderId{7}, Side::Sell, Price{18745}, Qty{10}, Timestamp{1ns});
     buy(OrderId{3}, Price{18745}, Qty{4}, Timestamp{2ns});
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{7}, .price = Price{18745}, .total_qty = Qty{7},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{7}, .owner = test_owner, .price = Price{18745},
+                                 .total_qty = Qty{7}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::KeptPriority);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -224,8 +227,8 @@ TEST_F(InFlightBook, ModifyToTheSameTotalAfterAFillChangesNothing) {
     rest(OrderId{7}, Side::Sell, Price{18745}, Qty{10}, Timestamp{1ns});
     buy(OrderId{3}, Price{18745}, Qty{4}, Timestamp{2ns});
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{7}, .price = Price{18745}, .total_qty = Qty{10},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{7}, .owner = test_owner, .price = Price{18745},
+                                 .total_qty = Qty{10}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::Unchanged);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -242,8 +245,8 @@ TEST_F(InFlightBook, LargerTotalAfterAFillLosesPriority) {
     rest(OrderId{8}, Side::Sell, Price{18745}, Qty{5}, Timestamp{2ns});
     buy(OrderId{3}, Price{18745}, Qty{4}, Timestamp{3ns});
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{7}, .price = Price{18745}, .total_qty = Qty{12},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{7}, .owner = test_owner, .price = Price{18745},
+                                 .total_qty = Qty{12}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::LostPriority);
 
     // Setup seq: 1, 2 (rests), then the buy: 3 accepted, 4 trade, 5 reduced, 6 ended.
@@ -266,8 +269,8 @@ TEST_F(InFlightBook, TotalBelowWhatTradedCancelsTheRest) {
     rest(OrderId{7}, Side::Sell, Price{18745}, Qty{10}, Timestamp{1ns});
     buy(OrderId{3}, Price{18745}, Qty{4}, Timestamp{2ns});
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{7}, .price = Price{18745}, .total_qty = Qty{3},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{7}, .owner = test_owner, .price = Price{18745},
+                                 .total_qty = Qty{3}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::Cancelled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -286,8 +289,8 @@ TEST_F(InFlightBook, TotalEqualToWhatTradedCancelsTheRest) {
     rest(OrderId{7}, Side::Sell, Price{18745}, Qty{10}, Timestamp{1ns});
     buy(OrderId{3}, Price{18745}, Qty{4}, Timestamp{2ns});
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{7}, .price = Price{18745}, .total_qty = Qty{4},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{7}, .owner = test_owner, .price = Price{18745},
+                                 .total_qty = Qty{4}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::Cancelled);
 
     EXPECT_THAT(recorder.events, ElementsAre(
@@ -307,8 +310,8 @@ TEST_F(InFlightBook, ACancellingModifyDoesNotTradeAtItsNewPrice) {
     buy(OrderId{3}, Price{18745}, Qty{4}, Timestamp{2ns});
     rest(OrderId{1}, Side::Buy, Price{18744}, Qty{10}, Timestamp{3ns});
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{7}, .price = Price{18744}, .total_qty = Qty{4},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{7}, .owner = test_owner, .price = Price{18744},
+                                 .total_qty = Qty{4}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::Cancelled);
 
     // Setup seq: 1 (rest 7), 2-5 (the buy), 6 (rest 1).
@@ -329,8 +332,8 @@ TEST_F(InFlightBook, ZeroTotalIsStillRefused) {
     rest(OrderId{7}, Side::Sell, Price{18745}, Qty{10}, Timestamp{1ns});
     buy(OrderId{3}, Price{18745}, Qty{4}, Timestamp{2ns});
 
-    EXPECT_EQ(book.modify_order({.id = OrderId{7}, .price = Price{18745}, .total_qty = Qty{0},
-                                 .arrival_time = Timestamp{9ns}}),
+    EXPECT_EQ(book.modify_order({.id = OrderId{7}, .owner = test_owner, .price = Price{18745},
+                                 .total_qty = Qty{0}, .arrival_time = Timestamp{9ns}}),
               ModifyResult::ZeroQuantity);
 
     EXPECT_THAT(recorder.events, ElementsAre(

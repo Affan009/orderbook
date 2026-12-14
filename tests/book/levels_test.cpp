@@ -30,6 +30,7 @@ using orderbook::book::OrderBook;
 
 using ::testing::ElementsAre;
 using ::testing::IsEmpty;
+using test_utils::test_owner;
 
 namespace {
 
@@ -146,10 +147,12 @@ TEST_F(LevelsBook, AnEmptyBufferWritesNothing) {
 // After a cancel and a partial fill, the rows show the book as it is now.
 TEST_F(LevelsBook, RowsFollowCancelsAndFills) {
     rest_book();
-    ASSERT_EQ(book.cancel_order(OrderId{1}), orderbook::book::CancelResult::Cancelled);
+    ASSERT_EQ(book.cancel_order({.id = OrderId{1}, .owner = test_owner}),
+              orderbook::book::CancelResult::Cancelled);
     // A sell of 60 at 18742 takes 60 of #2's 200.
-    ASSERT_EQ(book.submit_order({.id = OrderId{20}, .side = Side::Sell, .price = Price{18742},
-                                 .total_qty = Qty{60}, .arrival_time = Timestamp{8ns}}),
+    ASSERT_EQ(book.submit_order({.id = OrderId{20}, .owner = test_owner, .side = Side::Sell,
+                                 .price = Price{18742}, .total_qty = Qty{60},
+                                 .arrival_time = Timestamp{8ns}}),
               orderbook::book::SubmitResult::Filled);
     std::vector<DepthLevel> rows(1, untouched);
 
