@@ -13,14 +13,17 @@ namespace orderbook::book {
 // Tells the reason an order was removed.
 enum class RemoveReason : std::uint8_t {
     Cancelled, Modified, Reduced,
-    Replaced, Filled, Expired
+    Replaced, Filled, Expired, SelfMatch
 };
 
 // Tells the reason an order's quantity was reduced.
-enum class ReduceReason : std::uint8_t { Reduced, Modified, Filled };
+enum class ReduceReason : std::uint8_t { Reduced, Modified, Filled, SelfMatch };
 
 // Tells the reason an order ended without ever resting in the book.
-enum class EndReason : std::uint8_t { Filled, NoLiquidity, InsufficientQty, ProtectionLimit };
+enum class EndReason : std::uint8_t {
+    Filled, NoLiquidity, InsufficientQty,
+    ProtectionLimit, SelfMatch
+};
 
 // Tells which call a rejection came from (Modify: the trader's modify_order).
 enum class Operation : std::uint8_t {
@@ -118,7 +121,7 @@ struct OrderAccepted {
 struct OrderEnded {
     core::SeqNum seq;
     core::OrderId id;
-    core::Qty unfilled_qty;   // 0 when filled
+    core::Qty unfilled_qty;   // 0 when filled, or when a Decrement used it up: read reason
     EndReason reason;
     bool last;
 

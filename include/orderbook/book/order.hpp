@@ -15,6 +15,17 @@ enum class OrderType : std::uint8_t { Limit, Market };
 // in full or not at all.
 enum class TimeInForce : std::uint8_t { GTC, IOC, FOK, GFD, GTD };
 
+// What happens when an order would trade with its own firm's resting order: cancel the incoming
+// order, the resting one, or both, or cut both by the smaller quantity without a trade.
+enum class SelfMatchMode : std::uint8_t { CancelNewest, CancelOldest, CancelBoth, Decrement };
+
+// Splits one firm's orders into groups that may trade with each other. An enum class with no
+// named values: any small number is a group, and it never mixes with other numbers.
+enum class SelfMatchGroup : std::uint8_t {};
+
+// The order names no group: it counts as its firm's own against every group.
+inline constexpr SelfMatchGroup no_self_match_group{0};
+
 // A resting order in a limit order book.
 // Plain struct: each field enforces its own checks.
 struct Order {
@@ -26,6 +37,7 @@ struct Order {
     TimeInForce time_in_force{TimeInForce::GTC};
     // A GTD order's last day; no_market_date otherwise.
     core::MarketDate expire_date{core::no_market_date};
+    SelfMatchGroup self_match_group{no_self_match_group};
     core::Price price;
     core::Qty open_qty;         // what still waits in the book
     core::Qty executed_qty;     // what has traded so far; the total is open_qty + executed_qty

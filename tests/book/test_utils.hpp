@@ -162,6 +162,14 @@ inline void PrintTo(ApplyExecuteResult r, std::ostream* os) {
     *os << "ApplyExecuteResult(" << static_cast<int>(r) << ")";
 }
 
+// The self-match mode and group print as their number.
+inline void PrintTo(SelfMatchMode mode, std::ostream* os) {
+    *os << "SelfMatchMode(" << static_cast<int>(mode) << ")";
+}
+inline void PrintTo(SelfMatchGroup group, std::ostream* os) {
+    *os << "SelfMatchGroup(" << static_cast<int>(group) << ")";
+}
+
 // ---------- Test-only access to the book's private storage ----------
 // OrderBook declares `friend struct OrderBookTestAccess;`. Production code never touches it. The
 // invariant tests use it to break the book on purpose; set_owner below uses it to give a

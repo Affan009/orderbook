@@ -109,6 +109,14 @@ Order OrderBook::remove_front(core::Side side) {
     return remove_resting(level.front());
 }
 
+Order OrderBook::reduce_front(core::Side side, core::Qty by) {
+    const bool is_buy = (side == core::Side::Buy);
+    assert(!(is_buy ? bids_.empty() : asks_.empty()) && "reduce_front needs an order on that side");
+
+    Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
+    return reduce_resting(level.front(), by);
+}
+
 Order OrderBook::partial_fill_front(core::Side side, core::Qty filled_qty) {
     const bool is_buy = (side == core::Side::Buy);
     assert(!(is_buy ? bids_.empty() : asks_.empty()) &&
@@ -229,6 +237,7 @@ ApplyModifyResult OrderBook::apply_modify(
 
         insert_resting(Order{.id = id, .owner = removed.owner, .side = side,
                              .time_in_force = TimeInForce::GTC, .expire_date = core::no_market_date,
+                             .self_match_group = removed.self_match_group,
                              .price = new_price, .open_qty = new_open_qty,
                              .executed_qty = removed.executed_qty, .arrival_time = time});
         send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = id, .side = side,
@@ -301,6 +310,7 @@ ApplyReplaceResult OrderBook::apply_replace(
 
     insert_resting(Order{.id = new_id, .owner = removed.owner, .side = removed.side,
                          .time_in_force = TimeInForce::GTC, .expire_date = core::no_market_date,
+                         .self_match_group = removed.self_match_group,
                          .price = new_price, .open_qty = new_open_qty,
                          .executed_qty = core::Qty{0}, .arrival_time = time});
     send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = new_id, .side = removed.side,
@@ -404,10 +414,12 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
     // stays empty with no band; a limit order's limit is its own price.
     const std::optional<core::Price> limit = (request.order_type == OrderType::Market) ?
                                               protection_limit(request.side) : request.price;
+    const std::optional<SelfMatchMode> mode = self_match_mode(request.self_match);
 
     // A FOK trades in full or not at all: if the book cannot fill it, nothing trades.
     if (request.time_in_force == TimeInForce::FOK) {
-        if (!can_fill(request.side, limit, request.total_qty)) {
+        if (!can_fill(request.side, limit, request.total_qty,
+                      request.owner, request.self_match_group, mode)) {
             send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
                             .unfilled_qty = request.total_qty,
                             .reason = EndReason::InsufficientQty,
@@ -417,11 +429,20 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
     }
 
     // Matching stops at `limit`; a market order without a protection band has none and sweeps.
-    const core::Qty remaining_qty = match_orders(
-        request.id, request.side, limit, request.total_qty
+    const MatchOutcome outcome = match_orders(
+        request.id, request.side, limit, request.total_qty,
+        request.owner, request.self_match_group, mode
     );
 
-    if (remaining_qty > core::Qty{0}) {
+    if (outcome.self_match_stop) {
+        send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
+                        .unfilled_qty = outcome.remaining_qty, .reason = EndReason::SelfMatch,
+                        .last = true});
+        assert(!is_crossed() && "Book must be uncrossed");
+        return SubmitResult::Cancelled;
+    }
+
+    if (outcome.remaining_qty > core::Qty{0}) {
         // An IOC or a market order never rests: what is left is cancelled.
         if (request.time_in_force == TimeInForce::IOC || request.order_type == OrderType::Market) {
             const std::optional<core::Price> best_opposite =
@@ -429,53 +450,103 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
             const bool stopped_at_limit =
                 request.order_type == OrderType::Market && best_opposite.has_value();
             const EndReason reason =
-                stopped_at_limit ? EndReason::ProtectionLimit : EndReason::NoLiquidity; 
+                stopped_at_limit ? EndReason::ProtectionLimit : EndReason::NoLiquidity;
             send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
-                            .unfilled_qty = remaining_qty, .reason = reason,
+                            .unfilled_qty = outcome.remaining_qty, .reason = reason,
                             .last = true});
             assert(!is_crossed() && "Book must be uncrossed");
             return SubmitResult::Cancelled;
         }
 
-        // Whatever is left rests at the taker's own price.
+        // Whatever is left rests at the taker's own price. Executed is what traded just now. It is
+        // counted, not worked out from the total: a self-match Decrement lowers what is left
+        // without a trade.
         assert(request.price.has_value() && "A resting limit order has a price");
         insert_resting(Order{.id = request.id, .owner = request.owner,
                              .side = request.side,
                              .time_in_force = request.time_in_force,
                              .expire_date = request.expire_date,
-                             .price = *request.price, .open_qty = remaining_qty,
-                             .executed_qty = request.total_qty - remaining_qty,
+                             .self_match_group = request.self_match_group,
+                             .price = *request.price, .open_qty = outcome.remaining_qty,
+                             .executed_qty = outcome.traded_qty,
                              .arrival_time = request.arrival_time});
         send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
                         .side = request.side, .price = *request.price,
-                        .open_qty = remaining_qty, .last = true});
+                        .open_qty = outcome.remaining_qty, .last = true});
 
         assert(!is_crossed() && "Book must be uncrossed");
-        return (remaining_qty == request.total_qty) ?
+        return (outcome.traded_qty == core::Qty{0}) ?
                 SubmitResult::Rested : SubmitResult::PartiallyFilled;
     }
 
     send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
-                    .unfilled_qty = remaining_qty, .reason = EndReason::Filled, .last = true});
+                    .unfilled_qty = outcome.remaining_qty, .reason = EndReason::Filled,
+                    .last = true});
     assert(!is_crossed() && "Book must be uncrossed");
     return SubmitResult::Filled;
 }
 
-core::Qty OrderBook::match_orders(
+OrderBook::MatchOutcome OrderBook::match_orders(
         core::OrderId id,
         core::Side side,
         std::optional<core::Price> limit,
-        core::Qty qty
+        core::Qty qty,
+        core::OwnerId owner,
+        SelfMatchGroup group,
+        std::optional<SelfMatchMode> mode
 ) {
     const bool is_buy = (side == core::Side::Buy);
     const core::Side maker_side = is_buy ? core::Side::Sell : core::Side::Buy;
     core::Qty remaining_qty = qty;
+    core::Qty traded_qty = core::Qty{0};
 
     while (remaining_qty > core::Qty{0}) {
         const auto maker = best_front(maker_side);
         if (!maker.has_value()) break;  // the other side is empty
         // The next price is beyond the taker's limit.
         if (limit.has_value() && (is_buy ? *limit < maker->price : *limit > maker->price)) break;
+
+        if (mode.has_value() && is_self_match(*maker, owner, group)) {
+            switch(*mode) {
+            case SelfMatchMode::CancelNewest:
+                return {remaining_qty, traded_qty, true};
+            case SelfMatchMode::CancelOldest: {
+                const Order removed = remove_front(maker_side);
+                send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
+                              .side = removed.side, .price = removed.price,
+                              .open_qty = removed.open_qty,
+                              .reason = RemoveReason::SelfMatch, .last = false});
+                continue;
+            }
+            case SelfMatchMode::CancelBoth: {
+                const Order removed = remove_front(maker_side);
+                send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
+                              .side = removed.side, .price = removed.price,
+                              .open_qty = removed.open_qty,
+                              .reason = RemoveReason::SelfMatch, .last = false});
+                return {remaining_qty, traded_qty, true};
+            }
+            case SelfMatchMode::Decrement: {
+                const core::Qty cut = std::min(remaining_qty, maker->open_qty);
+                if (cut == maker->open_qty) {
+                    const Order removed = remove_front(maker_side);
+                    send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
+                                .side = removed.side, .price = removed.price,
+                                .open_qty = removed.open_qty,
+                                .reason = RemoveReason::SelfMatch, .last = false});
+                } else {
+                    const Order reduced = reduce_front(maker_side, cut);
+                    send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
+                                .side = reduced.side, .price = reduced.price,
+                                .open_qty = reduced.open_qty, .by = cut,
+                                .reason = ReduceReason::SelfMatch, .last = false});
+                }
+                remaining_qty -= cut;
+                if (remaining_qty == core::Qty{0}) return {remaining_qty, traded_qty, true};
+                continue;
+            }
+            }
+        }
 
         const core::Qty fill = std::min(remaining_qty, maker->open_qty);
 
@@ -502,9 +573,10 @@ core::Qty OrderBook::match_orders(
         }
 
         remaining_qty -= fill;
+        traded_qty += fill;
     }
 
-    return remaining_qty;
+    return {remaining_qty, traded_qty, false};
 }
 
 ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
@@ -537,6 +609,7 @@ ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
     const core::Side order_side = order_it->side;
     const TimeInForce order_time_in_force = order_it->time_in_force;
     const core::MarketDate order_expire_date = order_it->expire_date;
+    const SelfMatchGroup order_self_match_group = order_it->self_match_group;
     const core::Qty old_open_qty = order_it->open_qty;
     const core::Qty executed_qty = order_it->executed_qty;
 
@@ -591,15 +664,26 @@ ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
     // stays empty with no band; a limit order's limit is its own price.
     const std::optional<core::Price> limit = (request.order_type == OrderType::Market) ?
                                               protection_limit(order_side) : request.price;
+    const std::optional<SelfMatchMode> mode = self_match_mode(request.self_match);
 
     // Only what is open meets the book, so that is the taker's whole quantity.
-    const core::Qty remaining_qty = match_orders(
-        request.id, order_side, limit, new_open_qty
+    const MatchOutcome outcome = match_orders(
+        request.id, order_side, limit, new_open_qty,
+        order_owner, order_self_match_group, mode
     );
+
+    if (outcome.self_match_stop) {
+        send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
+                        .unfilled_qty = outcome.remaining_qty, .reason = EndReason::SelfMatch,
+                        .last = true});
+        assert(!is_crossed() && "Book must be uncrossed");
+
+        return ModifyResult::Cancelled;
+    }
 
     // A market order never rests: what is left is cancelled. A limit order's rest goes to the
     // new price, behind the orders already there.
-    if (remaining_qty > core::Qty{0}) {
+    if (outcome.remaining_qty > core::Qty{0}) {
         if (request.order_type == OrderType::Market) {
             const std::optional<core::Price> best_opposite =
                 (order_side == core::Side::Buy) ? best_ask() : best_bid();
@@ -607,35 +691,36 @@ ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
             const EndReason reason =
                 stopped_at_limit ? EndReason::ProtectionLimit : EndReason::NoLiquidity;
             send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
-                            .unfilled_qty = remaining_qty, .reason = reason,
+                            .unfilled_qty = outcome.remaining_qty, .reason = reason,
                             .last = true});
             assert(!is_crossed() && "Book must be uncrossed");
 
             return ModifyResult::Cancelled;
         }
 
-        // Executed is the old count plus what traded just now. This equals
-        // request.total_qty - remaining_qty, because the total is the old executed plus the
-        // new open.
+        // Executed is the old count plus what traded just now. It is counted, not worked out from
+        // the total: a self-match Decrement lowers what is left without a trade.
         assert(request.price.has_value() && "A resting limit order has a price");
         insert_resting(Order{.id = request.id, .owner = order_owner,
                              .side = order_side,
                              .time_in_force = order_time_in_force,
                              .expire_date = order_expire_date,
-                             .price = *request.price, .open_qty = remaining_qty,
-                             .executed_qty = executed_qty + (new_open_qty - remaining_qty),
+                             .self_match_group = order_self_match_group,
+                             .price = *request.price, .open_qty = outcome.remaining_qty,
+                             .executed_qty = executed_qty + outcome.traded_qty,
                              .arrival_time = request.arrival_time});
         send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
                         .side = order_side, .price = *request.price,
-                        .open_qty = remaining_qty, .last = true});
+                        .open_qty = outcome.remaining_qty, .last = true});
 
         assert(!is_crossed() && "Book must be uncrossed");
-        return (remaining_qty == new_open_qty) ?
+        return (outcome.traded_qty == core::Qty{0}) ?
                 ModifyResult::LostPriority : ModifyResult::PartiallyFilled;
     }
 
     send(OrderEnded{.seq = core::SeqNum{next_seq_++}, .id = request.id,
-                    .unfilled_qty = remaining_qty, .reason = EndReason::Filled, .last = true});
+                    .unfilled_qty = outcome.remaining_qty, .reason = EndReason::Filled,
+                    .last = true});
     assert(!is_crossed() && "Book must be uncrossed");
 
     return ModifyResult::Filled;
@@ -701,22 +786,54 @@ bool OrderBook::is_crossed() const {
 }
 
 bool OrderBook::can_fill(
-    core::Side side, std::optional<core::Price> limit, core::Qty needed
+    core::Side side, std::optional<core::Price> limit, core::Qty needed,
+    core::OwnerId owner, SelfMatchGroup group, std::optional<SelfMatchMode> mode
 ) const {
-    if (side == core::Side::Buy) {
-        for (const auto& [ask_price, level] : asks_) {
-            if (limit.has_value() && ask_price > *limit) break;
-            if (needed <= level.depth()) return true;
-            needed -= level.depth();
+    const auto side_can_fill = [&](const auto& levels) {
+        for (const auto& [price, level] : levels) {
+            const auto beyond_limit = limit.has_value() &&
+                                      (side == core::Side::Buy ? price > *limit : price < *limit);
+            if (beyond_limit) return false;
+            if (!mode.has_value()) {
+                if (needed <= level.depth()) return true;
+                needed -= level.depth();
+            } else {
+                for (const auto& order : level) {
+                    if (is_self_match(order, owner, group)) {
+                        switch(*mode) {
+                        case SelfMatchMode::CancelNewest:
+                        case SelfMatchMode::CancelBoth:
+                        case SelfMatchMode::Decrement:
+                            return false;
+                        case SelfMatchMode::CancelOldest:
+                            continue;
+                        }
+                    }
+                    if (needed <= order.open_qty) return true;
+                    needed -= order.open_qty;
+                }
+            }
         }
-    } else {
-        for (const auto& [bid_price, level] : bids_) {
-            if (limit.has_value() && bid_price < *limit) break;
-            if (needed <= level.depth()) return true;
-            needed -= level.depth();
-        }
-    }
-    return false;
+        return false;
+    };
+
+    return (side == core::Side::Buy) ? side_can_fill(asks_) : side_can_fill(bids_);
+}
+
+std::optional<SelfMatchMode> OrderBook::self_match_mode(std::optional<SelfMatchMode> requested) const {
+    if (requested.has_value()) return requested;
+    return config_.self_match_default;
+}
+
+bool OrderBook::is_self_match(
+    const Order& resting,
+    core::OwnerId taker_owner,
+    SelfMatchGroup taker_group
+) {
+    return (resting.owner == taker_owner &&
+            (resting.self_match_group == no_self_match_group ||
+            taker_group == no_self_match_group ||
+            resting.self_match_group == taker_group));
 }
 
 std::optional<core::Price> OrderBook::protection_limit(core::Side taker_side) const {

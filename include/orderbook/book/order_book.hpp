@@ -35,6 +35,8 @@ struct OrderRequest {
     core::Timestamp arrival_time;
     TimeInForce time_in_force{TimeInForce::GFD};
     core::MarketDate expire_date{core::no_market_date};
+    std::optional<SelfMatchMode> self_match{};   // empty: the book's default applies
+    SelfMatchGroup self_match_group{no_self_match_group};
 };
 
 // What a trader asks cancel_order for: which order, and which firm is asking.
@@ -51,13 +53,17 @@ struct ModifyRequest {
     std::optional<core::Price> price;
     core::Qty total_qty;
     core::Timestamp arrival_time;
+    std::optional<SelfMatchMode> self_match{};   // empty: the book's default applies
 };
 
 // Settings fixed when the book is built, chosen by whoever runs the venue.
 // protection_band: how far past the best opposite price a market order may trade; empty means
 // no limit.
+// self_match_default: the self-match mode for requests that name none; empty means such orders
+// may trade with their own firm's.
 struct BookConfig {
-    std::optional<core::PriceDelta> protection_band;
+    std::optional<core::PriceDelta> protection_band{};
+    std::optional<SelfMatchMode> self_match_default{};
 };
 
 // One price level as seen from outside the book: a copy of its price, depth and number of
@@ -160,7 +166,7 @@ private:
     // quantity by it; it keeps its place. Returns the order after the cut.
     Order partial_fill_resting(Level::iterator order_it, core::Qty filled_qty);
 
-    // The four storage operations matching uses; `side` is the resting side.
+    // The storage operations matching uses; `side` is the resting side.
     // A copy of the front order of that side's best level, or nothing if the side is empty.
     std::optional<Order> best_front(core::Side side) const;
 
@@ -168,26 +174,61 @@ private:
     // Returns the removed order.
     Order remove_front(core::Side side);
 
+    // Shrinks that front order by `by` (less than its open quantity) without a trade: hands it to
+    // reduce_resting, so executed_qty is unchanged; it keeps its place. The side must not be
+    // empty. Returns the order after the cut.
+    Order reduce_front(core::Side side, core::Qty by);
+
     // Part of the front order trades: hands it to partial_fill_resting, which adds `filled_qty`
     // to its executed_qty and cuts its open quantity by it (less than its open quantity); it
     // keeps its place. The side must not be empty. Returns the order after the cut.
     Order partial_fill_front(core::Side side, core::Qty filled_qty);
 
-    // Trades `qty` for order `id` against the other side, best price first and oldest first within a
-    // level, until it is filled or the next price is beyond `limit` (no limit: until the side is
-    // empty). Returns the quantity left.
-    core::Qty match_orders(
+    // How one matching run ended: the quantity the taker has left, the quantity it traded (a
+    // Decrement lowers the first without adding to the second), and whether a self-match stopped
+    // it (CancelNewest, CancelBoth, or a Decrement that used the taker up), in which case the
+    // caller ends the taker with what is left.
+    struct MatchOutcome {
+        core::Qty remaining_qty;
+        core::Qty traded_qty;
+        bool self_match_stop;
+    };
+
+    // Trades `qty` for order `id` against the other side, best price first and oldest first within
+    // a level, until it is filled, the next price is beyond `limit` (no limit: until the side is
+    // empty), or a self-match under `mode` stops it. A resting order is the taker's own when
+    // is_self_match says so for `owner` and `group`.
+    MatchOutcome match_orders(
         core::OrderId id,
         core::Side side,
         std::optional<core::Price> limit,
-        core::Qty qty
+        core::Qty qty,
+        core::OwnerId owner,
+        SelfMatchGroup group,
+        std::optional<SelfMatchMode> mode
     );
 
-    // Reads only: whether the other side holds at least `needed` at prices equal to or better
-    // than `limit`, counting level totals from the best. A FOK uses it before any trade.
+    // Reads only: whether the taker could trade all of `needed` at prices equal to or better than
+    // `limit`. A FOK uses it before any trade, so it must predict match_orders: with a self-match
+    // mode it walks the orders, skips the firm's own under CancelOldest, and stops at the first
+    // one under the other modes. Without a mode, level totals are enough.
     bool can_fill(
-        core::Side side, std::optional<core::Price> limit, core::Qty needed
+        core::Side side, std::optional<core::Price> limit, core::Qty needed,
+        core::OwnerId owner, SelfMatchGroup group, std::optional<SelfMatchMode> mode
     ) const;
+
+    // The mode one request runs under: its own, else the book's default, else none.
+    std::optional<SelfMatchMode> self_match_mode(
+        std::optional<SelfMatchMode> requested
+    ) const;
+
+    // Whether the resting order counts as the taker's own: the same owner and, when both name a
+    // group, the same group.
+    static bool is_self_match(
+        const Order& resting,
+        core::OwnerId taker_owner,
+        SelfMatchGroup taker_group
+    );
 
     // The furthest price a market order from `taker_side` may trade at: the best opposite price
     // plus the band for a buy, minus it for a sell, clamped at the largest or smallest Price.
