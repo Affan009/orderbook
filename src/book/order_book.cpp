@@ -18,354 +18,12 @@ NullListener null_listener;
 } // namespace
 
 OrderBook::OrderBook() : listener_{&null_listener} {}
+
 OrderBook::OrderBook(OrderBookListener& listener, BookConfig config)
     : listener_{&listener}, config_{config} {
     if (config_.protection_band.has_value() && config_.protection_band->value() < 0) {
         throw std::invalid_argument{"protection band must not be negative"};
     }
-}
-
-template <typename Event>
-void OrderBook::send(const Event& event) {
-    in_callback_ = true;
-    if constexpr (std::is_same_v<Event, OrderAdded>) {
-        listener_->on_added(event);
-    } else if constexpr (std::is_same_v<Event, OrderRemoved>) {
-        listener_->on_removed(event);
-    } else if constexpr (std::is_same_v<Event, OrderReduced>) {
-        listener_->on_reduced(event);
-    } else if constexpr (std::is_same_v<Event, Trade>) {
-        listener_->on_trade(event);
-    } else if constexpr (std::is_same_v<Event, OrderAccepted>) {
-        listener_->on_accepted(event);
-    } else if constexpr (std::is_same_v<Event, OrderEnded>) {
-        listener_->on_ended(event);
-    } else if constexpr (std::is_same_v<Event, OrderModified>) {
-        listener_->on_modified(event);
-    } else if constexpr (std::is_same_v<Event, BookCleared>) {
-        listener_->on_cleared(event);
-    } else {
-        static_assert(std::is_same_v<Event, OrderRejected>, "send: unknown event type");
-        listener_->on_rejected(event);
-    }
-    in_callback_ = false;
-}
-
-template <typename Result>
-Result OrderBook::reject(Operation operation, core::OrderId id, Result reason) {
-    send(OrderRejected{.seq = core::SeqNum{next_seq_++}, .operation = operation, .id = id,
-                       .reason = reason, .last = true});
-    return reason;
-}
-
-void OrderBook::insert_resting(const Order& order) {
-    auto& price_level = (order.side == core::Side::Buy) ? bids_[order.price] : asks_[order.price];
-    auto it = price_level.add(order);
-    orders_by_id_.emplace(order.id, it);
-}
-
-Order OrderBook::remove_resting(Level::iterator order_it) {
-    const Order removed = *order_it;  // copy first: order_it is invalid once the order is erased
-
-    auto& price_level = (removed.side == core::Side::Buy) ? bids_[removed.price]
-                                                          : asks_[removed.price];
-    price_level.remove(order_it);
-
-    if (price_level.empty()) {
-        if (removed.side == core::Side::Buy) bids_.erase(removed.price);
-        else asks_.erase(removed.price);
-    }
-
-    orders_by_id_.erase(removed.id);
-    return removed;
-}
-
-Order OrderBook::reduce_resting(Level::iterator order_it, core::Qty by) {
-    auto& price_level = (order_it->side == core::Side::Buy) ? bids_[order_it->price]
-                                                            : asks_[order_it->price];
-    price_level.reduce(order_it, by);
-    return *order_it;
-}
-
-Order OrderBook::partial_fill_resting(Level::iterator order_it, core::Qty filled_qty) {
-    order_it->executed_qty += filled_qty;
-    return reduce_resting(order_it, filled_qty);
-}
-
-std::optional<Order> OrderBook::best_front(core::Side side) const {
-    const bool is_buy = (side == core::Side::Buy);
-    const bool side_empty = is_buy ? bids_.empty() : asks_.empty();
-    if (side_empty) return std::nullopt;
-
-    const Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
-    return *level.begin();
-}
-
-Order OrderBook::remove_front(core::Side side) {
-    const bool is_buy = (side == core::Side::Buy);
-    assert(!(is_buy ? bids_.empty() : asks_.empty()) && "remove_front needs an order on that side");
-
-    Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
-    return remove_resting(level.front());
-}
-
-Order OrderBook::reduce_front(core::Side side, core::Qty by) {
-    const bool is_buy = (side == core::Side::Buy);
-    assert(!(is_buy ? bids_.empty() : asks_.empty()) && "reduce_front needs an order on that side");
-
-    Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
-    return reduce_resting(level.front(), by);
-}
-
-Order OrderBook::partial_fill_front(core::Side side, core::Qty filled_qty) {
-    const bool is_buy = (side == core::Side::Buy);
-    assert(!(is_buy ? bids_.empty() : asks_.empty()) &&
-            "partial_fill_front needs an order on that side");
-
-    Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
-    return partial_fill_resting(level.front(), filled_qty);
-}
-
-ApplyAddResult OrderBook::apply_add(
-    core::OrderId id,
-    core::Side side,
-    core::Price price,
-    core::Qty open_qty,
-    core::Timestamp arrival_time
-) {
-    assert(!in_callback_ && "Listener must not call back into the order book");
-
-    if (id == core::no_order_id) {
-        return reject(Operation::ApplyAdd, id, ApplyAddResult::InvalidOrderId);
-    }
-    if (side == core::Side::None) {
-        return reject(Operation::ApplyAdd, id, ApplyAddResult::InvalidSide);
-    }
-    if (open_qty == core::Qty{0}) {
-        return reject(Operation::ApplyAdd, id, ApplyAddResult::ZeroQuantity);
-    }
-    if (orders_by_id_.contains(id)) {
-        return reject(Operation::ApplyAdd, id, ApplyAddResult::DuplicateOrderId);
-    }
-
-    insert_resting(Order{.id = id, .side = side, .time_in_force = TimeInForce::GTC,
-                         .expire_date = core::no_market_date, .price = price,
-                         .open_qty = open_qty, .executed_qty = core::Qty{0},
-                         .arrival_time = arrival_time});
-    send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = id, .side = side, .price = price,
-                    .open_qty = open_qty, .last = true});
-
-    return ApplyAddResult::Accepted;
-}
-
-CancelResult OrderBook::cancel_order(const CancelRequest& request) {
-    assert(!in_callback_ && "Listener must not call back into the order book");
-
-    if (request.owner == core::no_owner) {
-        return reject(Operation::Cancel, request.id, CancelResult::InvalidOwnerId);
-    }
-
-    // Another firm's order is answered as if it were not there: a firm learns nothing about
-    // other firms' orders.
-    const auto map_it = orders_by_id_.find(request.id);
-    if (map_it == orders_by_id_.end() || request.owner != map_it->second->owner) {
-        return reject(Operation::Cancel, request.id, CancelResult::UnknownOrderId);
-    }
-
-    const Order removed = remove_resting(map_it->second);
-    send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id, .side = removed.side,
-                      .price = removed.price, .open_qty = removed.open_qty,
-                      .reason = RemoveReason::Cancelled, .last = true});
-    return CancelResult::Cancelled;
-}
-
-// Same change as cancel_order, but for a feed's report.
-ApplyCancelResult OrderBook::apply_cancel(core::OrderId id) {
-    assert(!in_callback_ && "Listener must not call back into the order book");
-
-    const auto map_it = orders_by_id_.find(id);
-    if (map_it == orders_by_id_.end()) {
-        return reject(Operation::ApplyCancel, id, ApplyCancelResult::UnknownOrderId);
-    }
-
-    const Order removed = remove_resting(map_it->second);
-    send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id, .side = removed.side,
-                      .price = removed.price, .open_qty = removed.open_qty,
-                      .reason = RemoveReason::Cancelled, .last = true});
-    return ApplyCancelResult::Cancelled;
-}
-
-ApplyModifyResult OrderBook::apply_modify(
-    core::OrderId id,
-    core::Price new_price,
-    core::Qty new_open_qty,
-    core::Timestamp time
-) {
-    assert(!in_callback_ && "Listener must not call back into the order book");
-
-    const auto map_it = orders_by_id_.find(id);
-    if (map_it == orders_by_id_.end()) {
-        return reject(Operation::ApplyModify, id, ApplyModifyResult::UnknownOrderId);
-    }
-    if (new_open_qty == core::Qty{0}) {
-        return reject(Operation::ApplyModify, id, ApplyModifyResult::ZeroQuantity);
-    }
-
-    const auto order_it = map_it->second;
-
-    const core::Side side = order_it->side;
-    const core::Price price = order_it->price;
-    const core::Qty old_open_qty = order_it->open_qty;
-
-    if (new_price == price && new_open_qty <= old_open_qty) {
-        // Same price and not larger: the order keeps its place in the queue.
-        if (new_open_qty < old_open_qty) {
-            const core::Qty by = old_open_qty - new_open_qty;
-            const Order reduced = reduce_resting(order_it, by);
-            send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
-                              .side = reduced.side, .price = reduced.price,
-                              .open_qty = reduced.open_qty, .by = by,
-                              .reason = ReduceReason::Modified, .last = true});
-        }
-        // (new_open_qty == old_open_qty changes nothing, so nothing is sent.)
-    } else {
-        // Larger, or a new price: it loses its place, so it leaves and re-enters at the back.
-        const Order removed = remove_resting(order_it);
-        send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id, .side = removed.side,
-                          .price = removed.price, .open_qty = removed.open_qty,
-                          .reason = RemoveReason::Modified, .last = false});
-
-        insert_resting(Order{.id = id, .owner = removed.owner, .side = side,
-                             .time_in_force = TimeInForce::GTC, .expire_date = core::no_market_date,
-                             .self_match_group = removed.self_match_group,
-                             .price = new_price, .open_qty = new_open_qty,
-                             .executed_qty = removed.executed_qty, .arrival_time = time});
-        send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = id, .side = side,
-                        .price = new_price, .open_qty = new_open_qty, .last = true});
-    }
-
-    return ApplyModifyResult::Modified;
-}
-
-ApplyReduceResult OrderBook::apply_reduce(core::OrderId id, core::Qty by) {
-    assert(!in_callback_ && "Listener must not call back into the order book");
-
-    const auto map_it = orders_by_id_.find(id);
-    if (map_it == orders_by_id_.end()) {
-        return reject(Operation::ApplyReduce, id, ApplyReduceResult::UnknownOrderId);
-    }
-    if (by == core::Qty{0}) {
-        return reject(Operation::ApplyReduce, id, ApplyReduceResult::ZeroQuantity);
-    }
-
-    const auto order_it = map_it->second;
-
-    // Taking at least what remains removes the order (the feed's "partial cancel" can take it all).
-    if (by >= order_it->open_qty) {
-        const Order removed = remove_resting(order_it);
-        send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id, .side = removed.side,
-                          .price = removed.price, .open_qty = removed.open_qty,
-                          .reason = RemoveReason::Reduced, .last = true});
-        return (by > removed.open_qty) ?
-                ApplyReduceResult::OverReduced : ApplyReduceResult::Removed;
-    }
-
-    const Order reduced = reduce_resting(order_it, by);
-    send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id, .side = reduced.side,
-                      .price = reduced.price, .open_qty = reduced.open_qty, .by = by,
-                      .reason = ReduceReason::Reduced, .last = true});
-    return ApplyReduceResult::Reduced;
-}
-
-ApplyReplaceResult OrderBook::apply_replace(
-    core::OrderId old_id,
-    core::OrderId new_id,
-    core::Price new_price,
-    core::Qty new_open_qty,
-    core::Timestamp time
-) {
-    assert(!in_callback_ && "Listener must not call back into the order book");
-
-    if (new_id == core::no_order_id) {
-        return reject(Operation::ApplyReplace, old_id, ApplyReplaceResult::InvalidOrderId);
-    }
-    const auto map_it = orders_by_id_.find(old_id);
-    if (map_it == orders_by_id_.end()) {
-        return reject(Operation::ApplyReplace, old_id, ApplyReplaceResult::UnknownOrderId);
-    }
-    if (new_open_qty == core::Qty{0}) {
-        return reject(Operation::ApplyReplace, old_id, ApplyReplaceResult::ZeroQuantity);
-    }
-    if (new_id != old_id && orders_by_id_.contains(new_id)) {
-        return reject(Operation::ApplyReplace, old_id, ApplyReplaceResult::DuplicateOrderId);
-    }
-
-    const auto order_it = map_it->second;
-
-    // Remove before insert: when new_id == old_id, the old index entry must be gone first.
-    const Order removed = remove_resting(order_it);
-    send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id, .side = removed.side,
-                      .price = removed.price, .open_qty = removed.open_qty,
-                      .reason = RemoveReason::Replaced, .last = false});
-
-    insert_resting(Order{.id = new_id, .owner = removed.owner, .side = removed.side,
-                         .time_in_force = TimeInForce::GTC, .expire_date = core::no_market_date,
-                         .self_match_group = removed.self_match_group,
-                         .price = new_price, .open_qty = new_open_qty,
-                         .executed_qty = core::Qty{0}, .arrival_time = time});
-    send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = new_id, .side = removed.side,
-                    .price = new_price, .open_qty = new_open_qty, .last = true});
-
-    return ApplyReplaceResult::Replaced;
-}
-
-ApplyExecuteResult OrderBook::apply_execute(
-    core::OrderId id,
-    core::Qty fill_qty,
-    core::TradeId trade_id,
-    std::optional<core::Price> price,
-    bool printable
-) {
-    assert(!in_callback_ && "Listener must not call back into the order book");
-
-    const auto map_it = orders_by_id_.find(id);
-    if (map_it == orders_by_id_.end()) {
-        return reject(Operation::ApplyExecute, id, ApplyExecuteResult::UnknownOrderId);
-    }
-    if (fill_qty == core::Qty{0}) {
-        return reject(Operation::ApplyExecute, id, ApplyExecuteResult::ZeroQuantity);
-    }
-
-    const auto order_it = map_it->second;
-    // The aggressor took the resting order, so it was on the other side.
-    const core::Side aggressor = (order_it->side == core::Side::Buy) ?
-                                  core::Side::Sell : core::Side::Buy;
-
-    // The feed reports at most what rests; more means the feed overstated.
-    const core::Qty filled_qty = std::min(fill_qty, order_it->open_qty);
-    const bool overfilled = fill_qty > order_it->open_qty;
-
-    // Non-printable shares come later in one auction print, so no trade is sent.
-    if (printable) {
-        send(Trade{.seq = core::SeqNum{next_seq_++}, .trade_id = trade_id,
-                   .maker_id = order_it->id, .taker_id = core::no_order_id,
-                   .price = price.value_or(order_it->price), .qty = filled_qty,
-                   .aggressor = aggressor, .last = false});
-    }
-
-    if (filled_qty == order_it->open_qty) {
-        const Order removed = remove_resting(order_it);
-        send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id, .side = removed.side,
-                          .price = removed.price, .open_qty = removed.open_qty,
-                          .reason = RemoveReason::Filled, .last = true});
-        return overfilled ? ApplyExecuteResult::Overfilled : ApplyExecuteResult::Filled;
-    }
-
-    const Order reduced = partial_fill_resting(order_it, filled_qty);
-    send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id, .side = reduced.side,
-                      .price = reduced.price, .open_qty = reduced.open_qty, .by = filled_qty,
-                      .reason = ReduceReason::Filled, .last = true});
-    return ApplyExecuteResult::PartiallyFilled;
 }
 
 SubmitResult OrderBook::submit_order(const OrderRequest& request) {
@@ -486,97 +144,25 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
     return SubmitResult::Filled;
 }
 
-OrderBook::MatchOutcome OrderBook::match_orders(
-        core::OrderId id,
-        core::Side side,
-        std::optional<core::Price> limit,
-        core::Qty qty,
-        core::OwnerId owner,
-        SelfMatchGroup group,
-        std::optional<SelfMatchMode> mode
-) {
-    const bool is_buy = (side == core::Side::Buy);
-    const core::Side maker_side = is_buy ? core::Side::Sell : core::Side::Buy;
-    core::Qty remaining_qty = qty;
-    core::Qty traded_qty = core::Qty{0};
+CancelResult OrderBook::cancel_order(const CancelRequest& request) {
+    assert(!in_callback_ && "Listener must not call back into the order book");
 
-    while (remaining_qty > core::Qty{0}) {
-        const auto maker = best_front(maker_side);
-        if (!maker.has_value()) break;  // the other side is empty
-        // The next price is beyond the taker's limit.
-        if (limit.has_value() && (is_buy ? *limit < maker->price : *limit > maker->price)) break;
-
-        if (mode.has_value() && is_self_match(*maker, owner, group)) {
-            switch(*mode) {
-            case SelfMatchMode::CancelNewest:
-                return {remaining_qty, traded_qty, true};
-            case SelfMatchMode::CancelOldest: {
-                const Order removed = remove_front(maker_side);
-                send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
-                              .side = removed.side, .price = removed.price,
-                              .open_qty = removed.open_qty,
-                              .reason = RemoveReason::SelfMatch, .last = false});
-                continue;
-            }
-            case SelfMatchMode::CancelBoth: {
-                const Order removed = remove_front(maker_side);
-                send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
-                              .side = removed.side, .price = removed.price,
-                              .open_qty = removed.open_qty,
-                              .reason = RemoveReason::SelfMatch, .last = false});
-                return {remaining_qty, traded_qty, true};
-            }
-            case SelfMatchMode::Decrement: {
-                const core::Qty cut = std::min(remaining_qty, maker->open_qty);
-                if (cut == maker->open_qty) {
-                    const Order removed = remove_front(maker_side);
-                    send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
-                                .side = removed.side, .price = removed.price,
-                                .open_qty = removed.open_qty,
-                                .reason = RemoveReason::SelfMatch, .last = false});
-                } else {
-                    const Order reduced = reduce_front(maker_side, cut);
-                    send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
-                                .side = reduced.side, .price = reduced.price,
-                                .open_qty = reduced.open_qty, .by = cut,
-                                .reason = ReduceReason::SelfMatch, .last = false});
-                }
-                remaining_qty -= cut;
-                if (remaining_qty == core::Qty{0}) return {remaining_qty, traded_qty, true};
-                continue;
-            }
-            }
-        }
-
-        const core::Qty fill = std::min(remaining_qty, maker->open_qty);
-
-        send(Trade{.seq = core::SeqNum{next_seq_++}, .trade_id = core::TradeId{next_trade_++},
-                   .maker_id = maker->id, .taker_id = id,
-                   .price = maker->price, .qty = fill,
-                   .aggressor = side, .last = false});
-
-        if (fill == maker->open_qty) {
-            // The maker is used up.
-            const Order removed = remove_front(maker_side);
-            send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
-                              .side = removed.side, .price = removed.price,
-                              .open_qty = removed.open_qty,
-                              .reason = RemoveReason::Filled, .last = false});
-        } else {
-            // The maker keeps the rest and its place in the queue.
-            const Order reduced = partial_fill_front(maker_side, fill);
-            send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
-                              .side = reduced.side, .price = reduced.price,
-                              .open_qty = reduced.open_qty,
-                              .by = fill,
-                              .reason = ReduceReason::Filled, .last = false});
-        }
-
-        remaining_qty -= fill;
-        traded_qty += fill;
+    if (request.owner == core::no_owner) {
+        return reject(Operation::Cancel, request.id, CancelResult::InvalidOwnerId);
     }
 
-    return {remaining_qty, traded_qty, false};
+    // Another firm's order is answered as if it were not there: a firm learns nothing about
+    // other firms' orders.
+    const auto map_it = orders_by_id_.find(request.id);
+    if (map_it == orders_by_id_.end() || request.owner != map_it->second->owner) {
+        return reject(Operation::Cancel, request.id, CancelResult::UnknownOrderId);
+    }
+
+    const Order removed = remove_resting(map_it->second);
+    send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id, .side = removed.side,
+                      .price = removed.price, .open_qty = removed.open_qty,
+                      .reason = RemoveReason::Cancelled, .last = true});
+    return CancelResult::Cancelled;
 }
 
 ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
@@ -768,6 +354,227 @@ std::size_t OrderBook::expire_orders(core::MarketDate next_trading_date) {
     return expired_count;
 }
 
+ApplyAddResult OrderBook::apply_add(
+    core::OrderId id,
+    core::Side side,
+    core::Price price,
+    core::Qty open_qty,
+    core::Timestamp arrival_time
+) {
+    assert(!in_callback_ && "Listener must not call back into the order book");
+
+    if (id == core::no_order_id) {
+        return reject(Operation::ApplyAdd, id, ApplyAddResult::InvalidOrderId);
+    }
+    if (side == core::Side::None) {
+        return reject(Operation::ApplyAdd, id, ApplyAddResult::InvalidSide);
+    }
+    if (open_qty == core::Qty{0}) {
+        return reject(Operation::ApplyAdd, id, ApplyAddResult::ZeroQuantity);
+    }
+    if (orders_by_id_.contains(id)) {
+        return reject(Operation::ApplyAdd, id, ApplyAddResult::DuplicateOrderId);
+    }
+
+    insert_resting(Order{.id = id, .side = side, .time_in_force = TimeInForce::GTC,
+                         .expire_date = core::no_market_date, .price = price,
+                         .open_qty = open_qty, .executed_qty = core::Qty{0},
+                         .arrival_time = arrival_time});
+    send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = id, .side = side, .price = price,
+                    .open_qty = open_qty, .last = true});
+
+    return ApplyAddResult::Accepted;
+}
+
+// Same change as cancel_order, but for a feed's report.
+ApplyCancelResult OrderBook::apply_cancel(core::OrderId id) {
+    assert(!in_callback_ && "Listener must not call back into the order book");
+
+    const auto map_it = orders_by_id_.find(id);
+    if (map_it == orders_by_id_.end()) {
+        return reject(Operation::ApplyCancel, id, ApplyCancelResult::UnknownOrderId);
+    }
+
+    const Order removed = remove_resting(map_it->second);
+    send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id, .side = removed.side,
+                      .price = removed.price, .open_qty = removed.open_qty,
+                      .reason = RemoveReason::Cancelled, .last = true});
+    return ApplyCancelResult::Cancelled;
+}
+
+ApplyModifyResult OrderBook::apply_modify(
+    core::OrderId id,
+    core::Price new_price,
+    core::Qty new_open_qty,
+    core::Timestamp time
+) {
+    assert(!in_callback_ && "Listener must not call back into the order book");
+
+    const auto map_it = orders_by_id_.find(id);
+    if (map_it == orders_by_id_.end()) {
+        return reject(Operation::ApplyModify, id, ApplyModifyResult::UnknownOrderId);
+    }
+    if (new_open_qty == core::Qty{0}) {
+        return reject(Operation::ApplyModify, id, ApplyModifyResult::ZeroQuantity);
+    }
+
+    const auto order_it = map_it->second;
+
+    const core::Side side = order_it->side;
+    const core::Price price = order_it->price;
+    const core::Qty old_open_qty = order_it->open_qty;
+
+    if (new_price == price && new_open_qty <= old_open_qty) {
+        // Same price and not larger: the order keeps its place in the queue.
+        if (new_open_qty < old_open_qty) {
+            const core::Qty by = old_open_qty - new_open_qty;
+            const Order reduced = reduce_resting(order_it, by);
+            send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
+                              .side = reduced.side, .price = reduced.price,
+                              .open_qty = reduced.open_qty, .by = by,
+                              .reason = ReduceReason::Modified, .last = true});
+        }
+        // (new_open_qty == old_open_qty changes nothing, so nothing is sent.)
+    } else {
+        // Larger, or a new price: it loses its place, so it leaves and re-enters at the back.
+        const Order removed = remove_resting(order_it);
+        send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id, .side = removed.side,
+                          .price = removed.price, .open_qty = removed.open_qty,
+                          .reason = RemoveReason::Modified, .last = false});
+
+        insert_resting(Order{.id = id, .owner = removed.owner, .side = side,
+                             .time_in_force = TimeInForce::GTC, .expire_date = core::no_market_date,
+                             .self_match_group = removed.self_match_group,
+                             .price = new_price, .open_qty = new_open_qty,
+                             .executed_qty = removed.executed_qty, .arrival_time = time});
+        send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = id, .side = side,
+                        .price = new_price, .open_qty = new_open_qty, .last = true});
+    }
+
+    return ApplyModifyResult::Modified;
+}
+
+ApplyReduceResult OrderBook::apply_reduce(core::OrderId id, core::Qty by) {
+    assert(!in_callback_ && "Listener must not call back into the order book");
+
+    const auto map_it = orders_by_id_.find(id);
+    if (map_it == orders_by_id_.end()) {
+        return reject(Operation::ApplyReduce, id, ApplyReduceResult::UnknownOrderId);
+    }
+    if (by == core::Qty{0}) {
+        return reject(Operation::ApplyReduce, id, ApplyReduceResult::ZeroQuantity);
+    }
+
+    const auto order_it = map_it->second;
+
+    // Taking at least what remains removes the order (the feed's "partial cancel" can take it all).
+    if (by >= order_it->open_qty) {
+        const Order removed = remove_resting(order_it);
+        send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id, .side = removed.side,
+                          .price = removed.price, .open_qty = removed.open_qty,
+                          .reason = RemoveReason::Reduced, .last = true});
+        return (by > removed.open_qty) ?
+                ApplyReduceResult::OverReduced : ApplyReduceResult::Removed;
+    }
+
+    const Order reduced = reduce_resting(order_it, by);
+    send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id, .side = reduced.side,
+                      .price = reduced.price, .open_qty = reduced.open_qty, .by = by,
+                      .reason = ReduceReason::Reduced, .last = true});
+    return ApplyReduceResult::Reduced;
+}
+
+ApplyReplaceResult OrderBook::apply_replace(
+    core::OrderId old_id,
+    core::OrderId new_id,
+    core::Price new_price,
+    core::Qty new_open_qty,
+    core::Timestamp time
+) {
+    assert(!in_callback_ && "Listener must not call back into the order book");
+
+    if (new_id == core::no_order_id) {
+        return reject(Operation::ApplyReplace, old_id, ApplyReplaceResult::InvalidOrderId);
+    }
+    const auto map_it = orders_by_id_.find(old_id);
+    if (map_it == orders_by_id_.end()) {
+        return reject(Operation::ApplyReplace, old_id, ApplyReplaceResult::UnknownOrderId);
+    }
+    if (new_open_qty == core::Qty{0}) {
+        return reject(Operation::ApplyReplace, old_id, ApplyReplaceResult::ZeroQuantity);
+    }
+    if (new_id != old_id && orders_by_id_.contains(new_id)) {
+        return reject(Operation::ApplyReplace, old_id, ApplyReplaceResult::DuplicateOrderId);
+    }
+
+    const auto order_it = map_it->second;
+
+    // Remove before insert: when new_id == old_id, the old index entry must be gone first.
+    const Order removed = remove_resting(order_it);
+    send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id, .side = removed.side,
+                      .price = removed.price, .open_qty = removed.open_qty,
+                      .reason = RemoveReason::Replaced, .last = false});
+
+    insert_resting(Order{.id = new_id, .owner = removed.owner, .side = removed.side,
+                         .time_in_force = TimeInForce::GTC, .expire_date = core::no_market_date,
+                         .self_match_group = removed.self_match_group,
+                         .price = new_price, .open_qty = new_open_qty,
+                         .executed_qty = core::Qty{0}, .arrival_time = time});
+    send(OrderAdded{.seq = core::SeqNum{next_seq_++}, .id = new_id, .side = removed.side,
+                    .price = new_price, .open_qty = new_open_qty, .last = true});
+
+    return ApplyReplaceResult::Replaced;
+}
+
+ApplyExecuteResult OrderBook::apply_execute(
+    core::OrderId id,
+    core::Qty fill_qty,
+    core::TradeId trade_id,
+    std::optional<core::Price> price,
+    bool printable
+) {
+    assert(!in_callback_ && "Listener must not call back into the order book");
+
+    const auto map_it = orders_by_id_.find(id);
+    if (map_it == orders_by_id_.end()) {
+        return reject(Operation::ApplyExecute, id, ApplyExecuteResult::UnknownOrderId);
+    }
+    if (fill_qty == core::Qty{0}) {
+        return reject(Operation::ApplyExecute, id, ApplyExecuteResult::ZeroQuantity);
+    }
+
+    const auto order_it = map_it->second;
+    // The aggressor took the resting order, so it was on the other side.
+    const core::Side aggressor = (order_it->side == core::Side::Buy) ?
+                                  core::Side::Sell : core::Side::Buy;
+
+    // The feed reports at most what rests; more means the feed overstated.
+    const core::Qty filled_qty = std::min(fill_qty, order_it->open_qty);
+    const bool overfilled = fill_qty > order_it->open_qty;
+
+    // Non-printable shares come later in one auction print, so no trade is sent.
+    if (printable) {
+        send(Trade{.seq = core::SeqNum{next_seq_++}, .trade_id = trade_id,
+                   .maker_id = order_it->id, .taker_id = core::no_order_id,
+                   .price = price.value_or(order_it->price), .qty = filled_qty,
+                   .aggressor = aggressor, .last = false});
+    }
+
+    if (filled_qty == order_it->open_qty) {
+        const Order removed = remove_resting(order_it);
+        send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id, .side = removed.side,
+                          .price = removed.price, .open_qty = removed.open_qty,
+                          .reason = RemoveReason::Filled, .last = true});
+        return overfilled ? ApplyExecuteResult::Overfilled : ApplyExecuteResult::Filled;
+    }
+
+    const Order reduced = partial_fill_resting(order_it, filled_qty);
+    send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id, .side = reduced.side,
+                      .price = reduced.price, .open_qty = reduced.open_qty, .by = filled_qty,
+                      .reason = ReduceReason::Filled, .last = true});
+    return ApplyExecuteResult::PartiallyFilled;
+}
+
 std::size_t OrderBook::apply_clear() {
     assert(!in_callback_ && "Listener must not call back into the order book");
 
@@ -784,82 +591,6 @@ bool OrderBook::is_crossed() const {
     const auto ask = best_ask();
     return bid.has_value() && ask.has_value() && *bid >= *ask;
 }
-
-bool OrderBook::can_fill(
-    core::Side side, std::optional<core::Price> limit, core::Qty needed,
-    core::OwnerId owner, SelfMatchGroup group, std::optional<SelfMatchMode> mode
-) const {
-    const auto side_can_fill = [&](const auto& levels) {
-        for (const auto& [price, level] : levels) {
-            const auto beyond_limit = limit.has_value() &&
-                                      (side == core::Side::Buy ? price > *limit : price < *limit);
-            if (beyond_limit) return false;
-            if (!mode.has_value()) {
-                if (needed <= level.depth()) return true;
-                needed -= level.depth();
-            } else {
-                for (const auto& order : level) {
-                    if (is_self_match(order, owner, group)) {
-                        switch(*mode) {
-                        case SelfMatchMode::CancelNewest:
-                        case SelfMatchMode::CancelBoth:
-                        case SelfMatchMode::Decrement:
-                            return false;
-                        case SelfMatchMode::CancelOldest:
-                            continue;
-                        }
-                    }
-                    if (needed <= order.open_qty) return true;
-                    needed -= order.open_qty;
-                }
-            }
-        }
-        return false;
-    };
-
-    return (side == core::Side::Buy) ? side_can_fill(asks_) : side_can_fill(bids_);
-}
-
-std::optional<SelfMatchMode> OrderBook::self_match_mode(std::optional<SelfMatchMode> requested) const {
-    if (requested.has_value()) return requested;
-    return config_.self_match_default;
-}
-
-bool OrderBook::is_self_match(
-    const Order& resting,
-    core::OwnerId taker_owner,
-    SelfMatchGroup taker_group
-) {
-    return (resting.owner == taker_owner &&
-            (resting.self_match_group == no_self_match_group ||
-            taker_group == no_self_match_group ||
-            resting.self_match_group == taker_group));
-}
-
-std::optional<core::Price> OrderBook::protection_limit(core::Side taker_side) const {
-    if (!config_.protection_band.has_value()) return std::nullopt;
-
-    const std::optional<core::Price> best_opposite = (taker_side == core::Side::Buy) ?
-                                                      best_ask() : best_bid();
-    if (!best_opposite.has_value()) return std::nullopt;
-
-    const std::int64_t best = best_opposite->value();
-    const std::int64_t band = config_.protection_band->value();
-
-    // Clamp instead of overflowing: max() - band (or min() + band) cannot overflow, because the
-    // band is never negative.
-    if (taker_side == core::Side::Buy) {
-        if (best > std::numeric_limits<std::int64_t>::max() - band) {
-            return core::Price{std::numeric_limits<std::int64_t>::max()};
-        }
-        return core::Price{best + band};
-    }
-
-    if (best < std::numeric_limits<std::int64_t>::min() + band) {
-        return core::Price{std::numeric_limits<std::int64_t>::min()};
-    }
-    return core::Price{best - band};
-} 
 
 std::optional<Order> OrderBook::find_order(core::OrderId id) const {
     const auto map_it = orders_by_id_.find(id);
@@ -1014,6 +745,276 @@ std::optional<InvariantViolation> OrderBook::check_invariants() const {
     if (order_count != orders_by_id_.size()) return InvariantViolation::CountMismatch;
 
     return std::nullopt;
+}
+
+void OrderBook::insert_resting(const Order& order) {
+    auto& price_level = (order.side == core::Side::Buy) ? bids_[order.price] : asks_[order.price];
+    auto it = price_level.add(order);
+    orders_by_id_.emplace(order.id, it);
+}
+
+Order OrderBook::remove_resting(Level::iterator order_it) {
+    const Order removed = *order_it;  // copy first: order_it is invalid once the order is erased
+
+    auto& price_level = (removed.side == core::Side::Buy) ? bids_[removed.price]
+                                                          : asks_[removed.price];
+    price_level.remove(order_it);
+
+    if (price_level.empty()) {
+        if (removed.side == core::Side::Buy) bids_.erase(removed.price);
+        else asks_.erase(removed.price);
+    }
+
+    orders_by_id_.erase(removed.id);
+    return removed;
+}
+
+Order OrderBook::reduce_resting(Level::iterator order_it, core::Qty by) {
+    auto& price_level = (order_it->side == core::Side::Buy) ? bids_[order_it->price]
+                                                            : asks_[order_it->price];
+    price_level.reduce(order_it, by);
+    return *order_it;
+}
+
+Order OrderBook::partial_fill_resting(Level::iterator order_it, core::Qty filled_qty) {
+    order_it->executed_qty += filled_qty;
+    return reduce_resting(order_it, filled_qty);
+}
+
+std::optional<Order> OrderBook::best_front(core::Side side) const {
+    const bool is_buy = (side == core::Side::Buy);
+    const bool side_empty = is_buy ? bids_.empty() : asks_.empty();
+    if (side_empty) return std::nullopt;
+
+    const Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
+    return *level.begin();
+}
+
+Order OrderBook::remove_front(core::Side side) {
+    const bool is_buy = (side == core::Side::Buy);
+    assert(!(is_buy ? bids_.empty() : asks_.empty()) && "remove_front needs an order on that side");
+
+    Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
+    return remove_resting(level.front());
+}
+
+Order OrderBook::reduce_front(core::Side side, core::Qty by) {
+    const bool is_buy = (side == core::Side::Buy);
+    assert(!(is_buy ? bids_.empty() : asks_.empty()) && "reduce_front needs an order on that side");
+
+    Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
+    return reduce_resting(level.front(), by);
+}
+
+Order OrderBook::partial_fill_front(core::Side side, core::Qty filled_qty) {
+    const bool is_buy = (side == core::Side::Buy);
+    assert(!(is_buy ? bids_.empty() : asks_.empty()) &&
+            "partial_fill_front needs an order on that side");
+
+    Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
+    return partial_fill_resting(level.front(), filled_qty);
+}
+
+OrderBook::MatchOutcome OrderBook::match_orders(
+        core::OrderId id,
+        core::Side side,
+        std::optional<core::Price> limit,
+        core::Qty qty,
+        core::OwnerId owner,
+        SelfMatchGroup group,
+        std::optional<SelfMatchMode> mode
+) {
+    const bool is_buy = (side == core::Side::Buy);
+    const core::Side maker_side = is_buy ? core::Side::Sell : core::Side::Buy;
+    core::Qty remaining_qty = qty;
+    core::Qty traded_qty = core::Qty{0};
+
+    while (remaining_qty > core::Qty{0}) {
+        const auto maker = best_front(maker_side);
+        if (!maker.has_value()) break;  // the other side is empty
+        // The next price is beyond the taker's limit.
+        if (limit.has_value() && (is_buy ? *limit < maker->price : *limit > maker->price)) break;
+
+        if (mode.has_value() && is_self_match(*maker, owner, group)) {
+            switch(*mode) {
+            case SelfMatchMode::CancelNewest:
+                return {remaining_qty, traded_qty, true};
+            case SelfMatchMode::CancelOldest: {
+                const Order removed = remove_front(maker_side);
+                send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
+                              .side = removed.side, .price = removed.price,
+                              .open_qty = removed.open_qty,
+                              .reason = RemoveReason::SelfMatch, .last = false});
+                continue;
+            }
+            case SelfMatchMode::CancelBoth: {
+                const Order removed = remove_front(maker_side);
+                send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
+                              .side = removed.side, .price = removed.price,
+                              .open_qty = removed.open_qty,
+                              .reason = RemoveReason::SelfMatch, .last = false});
+                return {remaining_qty, traded_qty, true};
+            }
+            case SelfMatchMode::Decrement: {
+                const core::Qty cut = std::min(remaining_qty, maker->open_qty);
+                if (cut == maker->open_qty) {
+                    const Order removed = remove_front(maker_side);
+                    send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
+                                .side = removed.side, .price = removed.price,
+                                .open_qty = removed.open_qty,
+                                .reason = RemoveReason::SelfMatch, .last = false});
+                } else {
+                    const Order reduced = reduce_front(maker_side, cut);
+                    send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
+                                .side = reduced.side, .price = reduced.price,
+                                .open_qty = reduced.open_qty, .by = cut,
+                                .reason = ReduceReason::SelfMatch, .last = false});
+                }
+                remaining_qty -= cut;
+                if (remaining_qty == core::Qty{0}) return {remaining_qty, traded_qty, true};
+                continue;
+            }
+            }
+        }
+
+        const core::Qty fill = std::min(remaining_qty, maker->open_qty);
+
+        send(Trade{.seq = core::SeqNum{next_seq_++}, .trade_id = core::TradeId{next_trade_++},
+                   .maker_id = maker->id, .taker_id = id,
+                   .price = maker->price, .qty = fill,
+                   .aggressor = side, .last = false});
+
+        if (fill == maker->open_qty) {
+            // The maker is used up.
+            const Order removed = remove_front(maker_side);
+            send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
+                              .side = removed.side, .price = removed.price,
+                              .open_qty = removed.open_qty,
+                              .reason = RemoveReason::Filled, .last = false});
+        } else {
+            // The maker keeps the rest and its place in the queue.
+            const Order reduced = partial_fill_front(maker_side, fill);
+            send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
+                              .side = reduced.side, .price = reduced.price,
+                              .open_qty = reduced.open_qty,
+                              .by = fill,
+                              .reason = ReduceReason::Filled, .last = false});
+        }
+
+        remaining_qty -= fill;
+        traded_qty += fill;
+    }
+
+    return {remaining_qty, traded_qty, false};
+}
+
+bool OrderBook::can_fill(
+    core::Side side, std::optional<core::Price> limit, core::Qty needed,
+    core::OwnerId owner, SelfMatchGroup group, std::optional<SelfMatchMode> mode
+) const {
+    const auto side_can_fill = [&](const auto& levels) {
+        for (const auto& [price, level] : levels) {
+            const auto beyond_limit = limit.has_value() &&
+                                      (side == core::Side::Buy ? price > *limit : price < *limit);
+            if (beyond_limit) return false;
+            if (!mode.has_value()) {
+                if (needed <= level.depth()) return true;
+                needed -= level.depth();
+            } else {
+                for (const auto& order : level) {
+                    if (is_self_match(order, owner, group)) {
+                        switch(*mode) {
+                        case SelfMatchMode::CancelNewest:
+                        case SelfMatchMode::CancelBoth:
+                        case SelfMatchMode::Decrement:
+                            return false;
+                        case SelfMatchMode::CancelOldest:
+                            continue;
+                        }
+                    }
+                    if (needed <= order.open_qty) return true;
+                    needed -= order.open_qty;
+                }
+            }
+        }
+        return false;
+    };
+
+    return (side == core::Side::Buy) ? side_can_fill(asks_) : side_can_fill(bids_);
+}
+
+std::optional<SelfMatchMode> OrderBook::self_match_mode(std::optional<SelfMatchMode> requested) const {
+    if (requested.has_value()) return requested;
+    return config_.self_match_default;
+}
+
+bool OrderBook::is_self_match(
+    const Order& resting,
+    core::OwnerId taker_owner,
+    SelfMatchGroup taker_group
+) {
+    return (resting.owner == taker_owner &&
+            (resting.self_match_group == no_self_match_group ||
+            taker_group == no_self_match_group ||
+            resting.self_match_group == taker_group));
+}
+
+std::optional<core::Price> OrderBook::protection_limit(core::Side taker_side) const {
+    if (!config_.protection_band.has_value()) return std::nullopt;
+
+    const std::optional<core::Price> best_opposite = (taker_side == core::Side::Buy) ?
+                                                      best_ask() : best_bid();
+    if (!best_opposite.has_value()) return std::nullopt;
+
+    const std::int64_t best = best_opposite->value();
+    const std::int64_t band = config_.protection_band->value();
+
+    // Clamp instead of overflowing: max() - band (or min() + band) cannot overflow, because the
+    // band is never negative.
+    if (taker_side == core::Side::Buy) {
+        if (best > std::numeric_limits<std::int64_t>::max() - band) {
+            return core::Price{std::numeric_limits<std::int64_t>::max()};
+        }
+        return core::Price{best + band};
+    }
+
+    if (best < std::numeric_limits<std::int64_t>::min() + band) {
+        return core::Price{std::numeric_limits<std::int64_t>::min()};
+    }
+    return core::Price{best - band};
+} 
+
+template <typename Event>
+void OrderBook::send(const Event& event) {
+    in_callback_ = true;
+    if constexpr (std::is_same_v<Event, OrderAdded>) {
+        listener_->on_added(event);
+    } else if constexpr (std::is_same_v<Event, OrderRemoved>) {
+        listener_->on_removed(event);
+    } else if constexpr (std::is_same_v<Event, OrderReduced>) {
+        listener_->on_reduced(event);
+    } else if constexpr (std::is_same_v<Event, Trade>) {
+        listener_->on_trade(event);
+    } else if constexpr (std::is_same_v<Event, OrderAccepted>) {
+        listener_->on_accepted(event);
+    } else if constexpr (std::is_same_v<Event, OrderEnded>) {
+        listener_->on_ended(event);
+    } else if constexpr (std::is_same_v<Event, OrderModified>) {
+        listener_->on_modified(event);
+    } else if constexpr (std::is_same_v<Event, BookCleared>) {
+        listener_->on_cleared(event);
+    } else {
+        static_assert(std::is_same_v<Event, OrderRejected>, "send: unknown event type");
+        listener_->on_rejected(event);
+    }
+    in_callback_ = false;
+}
+
+template <typename Result>
+Result OrderBook::reject(Operation operation, core::OrderId id, Result reason) {
+    send(OrderRejected{.seq = core::SeqNum{next_seq_++}, .operation = operation, .id = id,
+                       .reason = reason, .last = true});
+    return reason;
 }
 
 } // namespace orderbook::book
