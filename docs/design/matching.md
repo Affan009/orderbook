@@ -3,7 +3,7 @@
 ## What matching adds
 
 * Matching is the book's second role. A trader's request may trade with orders already resting in the book; a feed's report never does (see "Changing an order" in `book.md`).
-* `submit_order(const OrderRequest&)` is the entry point for a new order. `OrderRequest` holds what a trader sends: `{ id, owner, side, order_type, price, total_qty, arrival_time, time_in_force, expire_date }`.
+* `submit_order(const OrderRequest&)` is the entry point for a new order. `OrderRequest` holds what a trader sends: `{ id, owner, side, order_type, price, total_qty, arrival_time, time_in_force, expire_date, self_match, self_match_group }`.
 * An incoming order crosses when it can trade: a buy whose price is at or above the best ask, or a sell whose price is at or below the best bid.
 * The order that arrives and trades is the taker; the resting order it trades with is the maker.
 
@@ -71,7 +71,7 @@
 | `FOK` (fill or kill) | trades all of it right now, or nothing at all |
 
 * An IOC or FOK with something left is not rejected: the request was valid, so it was accepted, and it ends with `OrderEnded`. The result is `Cancelled`, and its id is free again.
-* The end reason names the cause and `unfilled_qty` gives the amount: `NoLiquidity` when an IOC finds nothing more within its limit (or a market order finds the other side empty), `InsufficientQty` when a FOK finds too little within its limit and trades nothing, `ProtectionLimit` when a market order stops at the book's protection limit with orders left beyond it.
+* The end reason names the cause and `unfilled_qty` gives the amount: `NoLiquidity` when an IOC finds nothing more within its limit (or a market order finds the other side empty), `InsufficientQty` when a FOK finds too little within its limit and trades nothing, `ProtectionLimit` when a market order stops at the book's protection limit with orders left beyond it, `SelfMatch` when the order was stopped by its own firm's order (see "Self-match prevention").
 * Only `GTC`, `GFD` and `GTD` limit orders rest. A resting `Order` keeps its time in force and expire date, and has no order-type field (see `book.md`). Expiry itself is described in "The end of the trading day" in `book.md`.
 
 ### The expire date
@@ -83,8 +83,9 @@
 
 ### The FOK check
 
-* Before any trade, `can_fill(side, limit, needed)` asks whether the other side holds at least `needed` at prices equal to or better than `limit`. The check comes first because a trade cannot be taken back: its events have already gone out.
+* Before any trade, `can_fill(side, limit, needed, owner, group, mode)` asks whether the taker could trade all of `needed` at prices equal to or better than `limit`. The check comes first because a trade cannot be taken back: its events have already gone out.
 * It walks the other side's levels best first, using each level's total (its depth), and stops at the first price beyond the limit. It counts down: it returns true as soon as a level covers what is still needed, and only then subtracts, so `needed` never goes below zero (a `Qty` is never negative).
+* With a self-match mode it counts order by order instead of by level total (see "A FOK with a self-match mode").
 * It only reads the book, so a FOK that is killed leaves every resting order as it was.
 * Example: sells of 60 @ 18745, 30 @ 18750 and 50 @ 18760 rest in the book (sequence numbers 1 to 3). A buy of 100 @ 18750 arrives as a FOK. Within its limit there are 60 + 30 = 90; the 50 at 18760 are beyond it:
 
@@ -101,21 +102,105 @@
 | 5–8 | `Trade`, `OrderRemoved` (twice) | 60 @ 18745, then 30 @ 18750 |
 | 9 | `OrderEnded` | 10 unfilled, `NoLiquidity`, `last = true` |
 
+## Self-match prevention
+
+* A firm can have orders on both sides of the book, sent by different traders or programs. When a new order would trade with a resting order of the same firm, nothing really changes hands, but the trade adds false volume to the market. Self-match prevention stops that trade.
+* The taker's request says what to do instead, in `self_match`:
+
+| `SelfMatchMode` | The resting order | The taker |
+|---|---|---|
+| `CancelNewest` | untouched | what is left of it is cancelled |
+| `CancelOldest` | removed | carries on matching; its rest may rest |
+| `CancelBoth` | removed | what is left of it is cancelled |
+| `Decrement` | loses the smaller of the two quantities, and is removed if that is all of it | loses the same quantity, and carries on if something is left |
+
+* Only the taker's mode counts. The resting order may have been sent with another one, but the book does not store it.
+* `self_match` is optional. When it is empty, the book's default applies: `BookConfig::self_match_default`, set by whoever runs the venue. When that is empty too, there is no prevention and the two orders trade. `self_match_mode(requested)` makes that choice in one place, for both `submit_order` and `modify_order`.
+* A modify that crosses makes its order the taker, so `ModifyRequest` has a `self_match` too. The order's earlier mode is not remembered: each request states its own or gets the default.
+* No event carries the mode or the group, for the same reason as the owner (see "Owners" in `book.md`): the gateway knows what each request asked for.
+
+### Which orders are the same firm's
+
+* `is_self_match` compares the resting order with the taker: the same owner and, when both name a group, the same group.
+* `SelfMatchGroup` lets one firm split its orders, for example between two desks that decide on their own and may trade with each other. An order that names no group (`no_self_match_group`) counts as its firm's own against every group.
+* A feed's orders have no owner and a taker always has one, so a feed's order is never a self-match.
+
+### When it is checked
+
+* The check is made order by order, when the taker reaches a resting order: after the limit check (an order beyond the limit would not trade anyway) and before the trade. Trades made before that point stand.
+* Example: sells of 30 @ 18745 (#1, another firm), 40 @ 18745 (#2, the taker's own firm) and 50 @ 18746 (#3, another firm) rest in the book (sequence numbers 1 to 3). A buy of 100 @ 18746 (#10) arrives with `CancelNewest`. It trades with #1, reaches #2 and stops; #2 and #3 are untouched:
+
+| seq | Event | Details |
+|---|---|---|
+| 4 | `OrderAccepted` | #10, buy 100 @ 18746 |
+| 5–6 | `Trade`, `OrderRemoved` | 30 @ 18745 with #1 |
+| 7 | `OrderEnded` | #10, 70 unfilled, `SelfMatch`, `last = true` |
+
+* The same order with `CancelOldest` removes #2, trades with #3 and rests its last 20:
+
+| seq | Event | Details |
+|---|---|---|
+| 4 | `OrderAccepted` | #10, buy 100 @ 18746 |
+| 5–6 | `Trade`, `OrderRemoved` | 30 @ 18745 with #1 |
+| 7 | `OrderRemoved` | #2, 40 @ 18745, `SelfMatch` |
+| 8–9 | `Trade`, `OrderRemoved` | 50 @ 18746 with #3 |
+| 10 | `OrderAdded` | #10, 20 @ 18746, `last = true` |
+
+* A taker that is stopped never rests, even a `GTC` limit order: it reached its own firm's order, so its price crosses that order, and resting it could leave the book crossed. It ends with `OrderEnded` (reason `SelfMatch`), and the result is `Cancelled`.
+
+### A decrement is not a trade
+
+* `Decrement` cuts both orders by the smaller of the two quantities, without a `Trade`. The open quantity goes down and `executed_qty` does not, so each order's total goes down too, the same as a reduction (see "Three quantities of an order").
+* So what the taker traded is no longer "what it started with minus what is left". Example: two buys of 100 each meet a sell of 40, and both have 60 left:
+
+| | The sell is another firm's | The sell is its own firm's (`Decrement`) |
+|---|---|---|
+| left | 60 | 60 |
+| traded | 40 | 0 |
+| result | `PartiallyFilled` | `Rested` |
+
+* `match_orders` therefore counts what trades as it happens, and returns it with what is left and whether a self-match stopped the taker, in a `MatchOutcome { remaining_qty, traded_qty, self_match_stop }`. The order's `executed_qty` and the result are worked out from `traded_qty`, never by subtraction.
+* A decrement can use up the taker. Example: a buy of 25 meets its own firm's sell of 40. The sell keeps its place with 15, and nothing is left of the buy:
+
+| seq | Event | Details |
+|---|---|---|
+| 2 | `OrderAccepted` | buy 25 @ 18745 |
+| 3 | `OrderReduced` | the sell, 15 left, by 25, `SelfMatch` |
+| 4 | `OrderEnded` | 0 unfilled, `SelfMatch`, `last = true` |
+
+* Nothing traded, so the buy is `Cancelled`, not `Filled`. That is why `self_match_stop` is checked before asking whether anything is left.
+* A modify sent after a decrement still gives the new total. If the trader repeats the old total, the quantity that was cut is asked for again, and the order loses its place, because that is a larger quantity.
+
+### A FOK with a self-match mode
+
+* A FOK must trade in full or not at all, so `can_fill` has to predict what matching will do with the firm's own orders. With a mode it walks order by order, because a level's total does not say how much of it is the firm's own:
+  * `CancelOldest`: the firm's own orders are skipped, because matching would remove them and carry on.
+  * The other three modes: the count stops at the firm's first own order, at any price, because the taker would be stopped or cut there.
+* Example: sells of 30 (another firm), 40 (the taker's own firm) and 50 (another firm) rest at 18745, in that order. A FOK buy of 60 @ 18745 arrives:
+
+| Mode | What counts | The FOK |
+|---|---|---|
+| none | 30 + 40 + 50 = 120 | fills |
+| `CancelOldest` | 30 + 50 = 80 | fills, and the 40 is removed |
+| `CancelNewest`, `CancelBoth`, `Decrement` | 30 | is killed (`InsufficientQty`); the book is untouched |
+
 ## `submit_order` step by step
 
 * **Check** the request: an id of `no_order_id`, an owner of `no_owner`, a side of `Side::None`, zero quantity, an id that is already in the book, a limit order without a price, a market order with one, and an expire date that does not fit the time in force are refused. A refused request sends only `OrderRejected` and changes nothing; every check runs before anything is changed, so a request never trades and is then rejected.
 * **Accept**: `OrderAccepted` reports the whole request as it was sent, with its order type and time in force.
 * **Work out the limit**: a limit order's own price, or a market order's protection limit (empty when the book has no band).
+* **Work out the self-match mode**: the request's own, or the book's default, or none.
 * **Check a FOK**: if `can_fill` says the book cannot fill it, the order ends here (`OrderEnded`, reason `InsufficientQty`) and nothing trades.
-* **Match**: `match_orders` trades the request against the other side, up to that limit, and returns the quantity left.
+* **Match**: `match_orders` trades the request against the other side, up to that limit, and returns what is left, what traded, and whether a self-match stopped it.
+* **Stopped by a self-match**: what is left is cancelled (`OrderEnded`, reason `SelfMatch`), whatever the order type or time in force. This comes before the next step, because a decrement can stop the taker with nothing left, and that is not a fill.
 * **Rest or end**: if something is left, an IOC's or a market order's rest is cancelled (`OrderEnded`, reason `NoLiquidity`, or `ProtectionLimit` for a market order stopped at its limit), and any other order's rest is added to the book (`OrderAdded`), with what already traded as its `executed_qty`; if nothing is left, the order ends without ever resting (`OrderEnded`, reason `Filled`).
 
 | Result | When |
 |---|---|
-| `Rested` | nothing traded; the whole order rests |
+| `Rested` | nothing traded; the order rests (whole, unless a decrement cut it) |
 | `PartiallyFilled` | some traded, the rest rests |
 | `Filled` | all of it traded; nothing rests |
-| `Cancelled` | an IOC or a market order with something left, or a FOK the book could not fill; what did not trade is cancelled |
+| `Cancelled` | an IOC or a market order with something left, a FOK the book could not fill, or an order stopped by a self-match; what did not trade is cancelled |
 | `InvalidOrderId`, `InvalidOwnerId`, `InvalidSide`, `DuplicateOrderId`, `ZeroQuantity`, `MarketWithPrice`, `MissingPrice`, `MissingExpireDate`, `DateWithoutGtd`, `InvalidExpireDate` | refused before any change |
 
 ## The events of a sweep
@@ -137,18 +222,20 @@
 ## The matching loop
 
 * `match_orders` is one loop. Each pass looks at the front order of the other side's best level, stops if there is none or its price is beyond the taker's limit, trades the smaller of the two quantities, and then removes or partly fills the maker. It ends when nothing is left of the taker.
-* It changes storage only through four private operations, each taking the resting side:
+* When the maker is the taker's own firm's and a mode applies, the pass follows the mode instead of trading (see "Self-match prevention").
+* It reaches storage only through private operations:
 
 | Operation | What it does |
 |---|---|
 | `best_front(side)` | a copy of the front order of that side's best level, or nothing if the side is empty |
 | `remove_front(side)` | removes that order (and its level if it empties); returns it |
 | `partial_fill_front(side, filled_qty)` | part of that order trades: cuts its open quantity by `filled_qty`, adds `filled_qty` to its `executed_qty`, and keeps its place; returns it after the cut |
+| `reduce_front(side, by)` | cuts that order's open quantity by `by` without a trade, so its `executed_qty` stays, and it keeps its place; returns it after the cut (used by `Decrement`) |
 | `insert_resting(order)` | puts an order at the back of its level (used for the remainder) |
 
 * The loop only ever touches the front of the best level, so it needs no iterator into storage. When a level empties, the next `best_front` simply lands on the next level.
 * The loop only holds copies, so it cannot record a fill on the real order itself. `partial_fill_front` does it, because it is the operation that reaches the stored order: it finds the front order and hands it to `partial_fill_resting`, the helper that counts every fill (see `book.md`). It is named "partial" because an order that is used up goes through `remove_front` instead, and "filled" alone already means used up everywhere else in the book.
-* `remove_front` and `partial_fill_front` assert that the side is not empty: they are only called right after `best_front` found a maker, so an empty side there is a bug, not a routine case.
+* `remove_front`, `reduce_front` and `partial_fill_front` assert that the side is not empty: they are only called right after `best_front` found a maker, so an empty side there is a bug, not a routine case.
 * It is a loop, not a function calling itself once per maker: a sweep through 100,000 orders would otherwise go 100,000 calls deep.
 * Each event is built from the order the change returned, so a reduced maker reports what it has left.
 
@@ -159,12 +246,12 @@
   * `executed_qty`: what has traded so far.
   * total: what the trader wants to trade in all.
 * The book stores `open_qty` and `executed_qty` in each `Order`; the total is never stored, because it is always their sum.
-* A trade moves quantity from open to executed. A reduction or a cancel only lowers the open quantity, because nothing traded.
+* A trade moves quantity from open to executed. A reduction, a self-match decrement or a cancel only lowers the open quantity, because nothing traded, so the total goes down with it.
 * A trader speaks in totals (`OrderRequest::total_qty`, `ModifyRequest::total_qty`); the book stores what is open. Most of the arithmetic in this note converts between the two.
 
 ## A trader's modify
 
-* `modify_order(const ModifyRequest&)` is the trader's way to change a resting order. `ModifyRequest` holds `{ id, owner, order_type, price, total_qty, arrival_time }`. It has no side, because an order cannot change sides.
+* `modify_order(const ModifyRequest&)` is the trader's way to change a resting order. `ModifyRequest` holds `{ id, owner, order_type, price, total_qty, arrival_time, self_match }`. It has no side, because an order cannot change sides.
 * Its quantity is the order's new **total**, not its new open quantity. What has already traded counts against it, so new open = new total − executed.
 * Why a total: the trader's view of the order is always a little old. Between seeing the order and the modify arriving, other traders can trade against it. A total is the trader's intent ("sell 7 in all"), and it stays true however much traded in the meantime; an open quantity worked out from an old picture does not.
 * Example: a sell of 10 rests. A buyer takes 4, so 6 are open. The trader, not yet aware of the fill, sends a modify to 7:
@@ -172,7 +259,7 @@
   * as an open quantity it would have left 7 open, on top of the 4 sold: 11 in all, which the trader never wanted.
 * The same rule read as a change: the modify moves the order by the difference between the new total and the old one. 10 → 7 is 3 fewer, so 6 open becomes 3. Both readings give the same answer every time, because the old total is the old executed plus the old open.
 * When the new total is at or below what has already traded, everything the trader wanted has traded: the rest of the order is cancelled.
-* A modify never changes the time in force or the expire date: the order keeps both, whether it keeps its place or loses it. To change them, the trader cancels the order and submits a new one, with a new id and a new place in the queue.
+* A modify never changes the time in force or the expire date: the order keeps both, whether it keeps its place or loses it. To change them, the trader cancels the order and submits a new one, with a new id and a new place in the queue. The self-match group is kept in the same way.
 * A total of 0 is still refused (`ZeroQuantity`), not taken as a cancel. Venues differ here: Nasdaq OUCH reads a 0 as "cancel what is left". This book has `cancel_order` for that, so a 0 is treated as a mistake.
 
 ### A modify to a market order
@@ -201,7 +288,7 @@
   * **Nothing changes** (same price, same open quantity): `OrderModified` alone, `last = true`.
   * **Cancelled** (new open is 0): `OrderRemoved` (reason `Modified`) with what was still open. It never trades, even at a price that would cross.
   * **Keeps priority** (same price, smaller open quantity): `OrderReduced` (reason `Modified`). Its place and arrival time stay.
-  * **Loses priority** (a new price or a larger open quantity): `OrderRemoved` (reason `Modified`), then the order meets the book as a taker with its new open quantity, through the same `match_orders` as `submit_order`. Whatever is left of a limit modify rests at the new price with the request's arrival time (`OrderAdded`), behind the orders already there; what is left of a market modify is cancelled (`OrderEnded`, reason `NoLiquidity` or `ProtectionLimit`); if nothing is left, the order ends (`OrderEnded`, reason `Filled`).
+  * **Loses priority** (a new price or a larger open quantity): `OrderRemoved` (reason `Modified`), then the order meets the book as a taker with its new open quantity, through the same `match_orders` as `submit_order`. Whatever is left of a limit modify rests at the new price with the request's arrival time (`OrderAdded`), behind the orders already there; what is left of a market modify is cancelled (`OrderEnded`, reason `NoLiquidity` or `ProtectionLimit`); if nothing is left, the order ends (`OrderEnded`, reason `Filled`). If a self-match stops it, what is left is cancelled (`OrderEnded`, reason `SelfMatch`), as in `submit_order`.
 * An order that rests again keeps its count: its `executed_qty` is the old count plus what traded during the modify.
 
 | Result | When |
@@ -211,7 +298,7 @@
 | `LostPriority` | a new price or a larger open quantity; nothing traded, the order rests at the back |
 | `PartiallyFilled` | it lost priority, crossed and traded some; the rest rests |
 | `Filled` | it lost priority, crossed and traded all of it; nothing rests |
-| `Cancelled` | the new total is at or below what already traded, or a market modify found too little to trade; the rest is cancelled |
+| `Cancelled` | the new total is at or below what already traded, a market modify found too little to trade, or a self-match stopped the order; the rest is cancelled |
 | `InvalidOwnerId`, `UnknownOrderId`, `ZeroQuantity`, `MarketWithPrice`, `MissingPrice` | refused before any change |
 
 * Only `Unchanged` and `KeptPriority` keep the order's place in the queue.
@@ -256,7 +343,7 @@
 ## Alternatives considered
 
 * Matching written inside `submit_order`: fine for one entry point, but any other call that may trade would need its own copy, so the loop is a separate function.
-* The loop reading the level maps directly: shorter, but tied to this storage. Written over four operations, the same loop works for any storage that provides them.
+* The loop reading the level maps directly: shorter, but tied to this storage. Written over a few small operations, the same loop works for any storage that provides them.
 * The loop holding iterators into a level: faster to write at first, but an iterator becomes invalid once its order or level is erased.
 * `modify_order` calling `submit_order` for an order that loses priority: shorter, but `submit_order` sends `OrderAccepted` and refuses an id that is in the book, so it would report a modify as a new order. Both share `match_orders` instead, and each rests or ends the order itself.
 * A modify's quantity as the new open quantity: simpler to read, but a fill on the way can make the trader trade more than they ever asked for.
@@ -264,7 +351,7 @@
 * A FOK that trades and then undoes its trades if it falls short: no separate check, but the events of those trades have already gone out, and every maker it touched must be put back.
 * A FOK the book cannot fill answered with `OrderRejected`: one event fewer, but the request was valid, and a rejection means a bad request.
 * `can_fill` adding up every level within the limit and then comparing: simpler, but it reads every level even when the first one is enough.
-* `can_fill` and `match_orders` taking the whole request: but they need only the side, the limit and the quantity (and `match_orders` the id), and a modify's taker is not a request: its quantity is what is open, not a total. Taking just those values shows what each reads.
+* `can_fill` and `match_orders` taking the whole request: but they need only the side, the limit, the quantity and what decides a self-match (and `match_orders` the id), and a modify's taker is not a request: its quantity is what is open, not a total. Taking just those values shows what each reads.
 * A special price meaning "market" (0, or the largest price): no optional needed, but 0 is a real price for some instruments, and a forgotten price would quietly become a market order.
 * The optional price alone, with no type field: one field fewer, but a limit order whose price was forgotten would sweep the book instead of being refused.
 * A separate call for market orders: no type field, but two entry points that must check, accept and end orders the same way.
@@ -280,6 +367,11 @@
 * A list of deadlines checked on every call: right for orders that expire during the day, but for one end-of-day call it adds work to every add, cancel and fill.
 * A separate "unknown" time in force for a feed's orders: nothing in the book would treat it differently from `GTC`.
 * The band checked at each call site before working out the limit: it reads as "only with a band", but the rule would be written in both `submit_order` and `modify_order`, and the helper would break if called without one.
+* Self-match prevention always on: no firm could trade with itself by mistake, but venues leave the choice open, so the mode is optional and the venue sets the default.
+* Rejecting the whole incoming order when it would reach its own firm's order: simpler to report, but it also gives up the trades with other firms that come first in the queue.
+* A decrement that cuts only the open quantity and keeps the total: the trader's total stays as sent, but the book must store the prevented quantity in every order, or a later modify would bring it back.
+* Working out what traded by subtraction: no extra count, but it is wrong as soon as a decrement cuts the taker.
+* `can_fill` always walking the orders: one path instead of two, but a FOK without a mode would read every order where one total per level is enough.
 
 ## References
 
@@ -292,6 +384,7 @@
 - Nasdaq. *OUCH 5.0 Specification*. https://www.nasdaqtrader.com/content/technicalsupport/specifications/TradingProducts/OUCH5.0.pdf
 - Nasdaq. *TotalView-ITCH 5.0 Specification*. https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHSpecification.pdf
 - Cboe. *Cboe Titanium U.S. Options BOE Specification*. https://www.cboe.com/document/tech-spec/content/technical-specifications/cboe-titanium-u.s.-options-boe-specification
+- Binance. *Self Trade Prevention (STP) FAQ*. https://developers.binance.com/docs/binance-spot-api-docs/faqs/stp_faq
 - Databento. *Constructing a limit order book*. https://databento.com/docs/examples/order-book/limit-order-book
 - exchange-core. https://github.com/exchange-core/exchange-core
 - Liquibook. https://github.com/enewhuis/liquibook

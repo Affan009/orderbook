@@ -29,10 +29,10 @@
 
 ## The order struct
 
-* The book stores one `Order` object per resting order, which contains the fields `{ id, owner, side, time_in_force, expire_date, price, open_qty, executed_qty, arrival_time }` for the order. The field types and their rules are described in `core.md`.
+* The book stores one `Order` object per resting order, which contains the fields `{ id, owner, side, time_in_force, expire_date, self_match_group, price, open_qty, executed_qty, arrival_time }` for the order. The field types and their rules are described in `core.md`.
 * `open_qty` is what still waits in the book; `executed_qty` is what has already traded. The order's total is their sum, so it is not stored. The book needs `executed_qty` because a trader's modify gives the new total, and what already traded counts against it (see "Three quantities of an order" in `matching.md`).
-* A fill adds to `executed_qty`; a reduction or cancel does not, because nothing traded. An order that moves to a new id by `apply_replace` is a new order, so it starts at 0.
-* The struct is 56 bytes: six 8-byte fields, and `side`, `time_in_force` and `expire_date` (1 + 1 + 4 bytes), which share the eight bytes after `owner`. Placed anywhere else, the two new fields would need eight more bytes of their own.
+* A fill adds to `executed_qty`; a reduction, a self-match decrement or a cancel does not, because nothing traded. An order that moves to a new id by `apply_replace` is a new order, so it starts at 0.
+* The struct is 56 bytes: six 8-byte fields, and `side`, `time_in_force`, `expire_date` and `self_match_group` (1 + 1 + 4 + 1 bytes), which share the eight bytes after `owner`. Placed apart from each other, they would need eight more bytes of their own.
 * The owner made it grow from 48 to 56 bytes. A 32-bit owner would have cost the same, because the struct is padded to a multiple of 8 bytes, so the owner is 64-bit like every other id.
 * It is a plain struct and not a class because it has no rules to enforce. Any combination of valid values is a valid order because each field's type enforces its own checks (for example: `Qty` is never negative).
 * Its fields are public as they are the interface that the caller directly reads (`order.price`). So they have no trailing underscore, which marks the private fields of a class.
@@ -41,6 +41,7 @@
 * It has a time-in-force field, because a resting order can be `GTC`, `GFD` or `GTD`, and that decides whether it expires at the end of the day. `expire_date` is the last day of a `GTD` order and `no_market_date` for any other (see `core.md`). IOC and FOK orders never rest.
 * An `Order` is `GTC` by default, while a trader's request is `GFD` by default. Every place that builds an `Order` names its time in force, so neither default is used today; the `Order` default only matters for code that forgets to. Such code is most likely a feed call, and a feed's order must never be expired by this book (see "The end of the trading day").
 * `owner` is `no_owner` by default for the same reason: an `Order` built without one is a feed order, and a feed order has no owner.
+* `self_match_group` is the group the trader gave the order, or `no_self_match_group`. It is stored because a later taker of the same firm is compared with it (see "Self-match prevention" in `matching.md`). The self-match mode is not stored: only the taker's counts.
 
 ## Bids and asks
 
@@ -88,7 +89,8 @@
 * A cancel or modify of another firm's order gets `UnknownOrderId`: the same result and the same `OrderRejected` as an id that is not in the book. A separate answer ("not yours") would tell a firm that the id exists. FIX 4.4 has no such reason either: its cancel rejects include an unknown order, but nothing for another firm's order.
 * The owner is checked before the rest of the request, for the same reason: a zero quantity sent for another firm's order is `UnknownOrderId`, not `ZeroQuantity`.
 * A feed's order has no owner (`no_owner`), so no trader call can cancel or modify it.
-* An order keeps its owner while it rests. Every call that takes an order out and puts it back (a modify that loses priority, `apply_modify`, `apply_replace`) copies the owner into the new `Order`, the same as the side. Calls that change an order in place (a fill, `apply_reduce`, `apply_execute`) never touch it.
+* An order keeps its owner while it rests. Every call that takes an order out and puts it back (a modify that loses priority, `apply_modify`, `apply_replace`) copies the owner and the self-match group into the new `Order`, the same as the side. Calls that change an order in place (a fill, `apply_reduce`, `apply_execute`) never touch it.
+* The self-match group is not a permission: any request from the firm may cancel or modify any of its orders, whatever their group.
 * Order ids belong to the whole book, not to a firm: a submit with an id that another firm's order holds is `DuplicateOrderId`. The gateway hands out the ids, so a trader never sees this.
 * No event carries the owner. The gateway knows who sent each request and tells that firm. `OrderAccepted` is already 56 bytes with no room left, and an owner would make it 64 and every event 72. Market data must never show it anyway, as it would reveal who is trading.
 
