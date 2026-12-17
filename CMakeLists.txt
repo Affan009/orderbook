@@ -30,7 +30,10 @@ add_library(orderbook_core INTERFACE)
 add_library(orderbook::core ALIAS orderbook_core)
 target_include_directories(orderbook_core INTERFACE include)
 
-add_library(orderbook_book src/book/order_book.cpp)
+add_library(orderbook_book
+    src/book/order_book.cpp
+    src/book/pro_rata.cpp
+)
 add_library(orderbook::book ALIAS orderbook_book)
 target_include_directories(orderbook_book PUBLIC include)
 target_link_libraries(orderbook_book PUBLIC orderbook::core)
@@ -81,6 +84,7 @@ add_executable(orderbook_book_tests
     tests/book/in_flight_test.cpp
     tests/book/owners_test.cpp
     tests/book/self_match_test.cpp
+    tests/book/pro_rata_test.cpp
 )
 target_link_libraries(orderbook_book_tests PRIVATE orderbook::book GTest::gmock GTest::gtest_main)
 target_compile_options(orderbook_book_tests PRIVATE -Wall -Wextra -Wpedantic)
