@@ -208,6 +208,20 @@ private:
         std::optional<SelfMatchMode> mode
     );
 
+    // One pass of match_orders under time priority, against the front order of the other side:
+    // handles a self-match with it under `mode`, or trades `qty` against it. Returns only what
+    // this pass did: what the taker has left, what it traded now, and whether a self-match
+    // stopped it. match_orders replaces its remaining quantity, adds the traded one, and stops.
+    MatchOutcome step_fifo(
+        const Order& maker,
+        core::OrderId id,
+        core::Side side,
+        core::Qty qty,
+        core::OwnerId owner,
+        SelfMatchGroup group,
+        std::optional<SelfMatchMode> mode
+    );
+
     // Reads only: whether the taker could trade all of `needed` at prices equal to or better than
     // `limit`. A FOK uses it before any trade, so it must predict match_orders: with a self-match
     // mode it walks the orders, skips the firm's own under CancelOldest, and stops at the first

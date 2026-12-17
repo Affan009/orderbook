@@ -835,76 +835,97 @@ OrderBook::MatchOutcome OrderBook::match_orders(
         // The next price is beyond the taker's limit.
         if (limit.has_value() && (is_buy ? *limit < maker->price : *limit > maker->price)) break;
 
-        if (mode.has_value() && is_self_match(*maker, owner, group)) {
-            switch(*mode) {
-            case SelfMatchMode::CancelNewest:
-                return {remaining_qty, traded_qty, true};
-            case SelfMatchMode::CancelOldest: {
-                const Order removed = remove_front(maker_side);
-                send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
-                              .side = removed.side, .price = removed.price,
-                              .open_qty = removed.open_qty,
-                              .reason = RemoveReason::SelfMatch, .last = false});
-                continue;
-            }
-            case SelfMatchMode::CancelBoth: {
-                const Order removed = remove_front(maker_side);
-                send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
-                              .side = removed.side, .price = removed.price,
-                              .open_qty = removed.open_qty,
-                              .reason = RemoveReason::SelfMatch, .last = false});
-                return {remaining_qty, traded_qty, true};
-            }
-            case SelfMatchMode::Decrement: {
-                const core::Qty cut = std::min(remaining_qty, maker->open_qty);
-                if (cut == maker->open_qty) {
-                    const Order removed = remove_front(maker_side);
-                    send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
-                                .side = removed.side, .price = removed.price,
-                                .open_qty = removed.open_qty,
-                                .reason = RemoveReason::SelfMatch, .last = false});
-                } else {
-                    const Order reduced = reduce_front(maker_side, cut);
-                    send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
-                                .side = reduced.side, .price = reduced.price,
-                                .open_qty = reduced.open_qty, .by = cut,
-                                .reason = ReduceReason::SelfMatch, .last = false});
-                }
-                remaining_qty -= cut;
-                if (remaining_qty == core::Qty{0}) return {remaining_qty, traded_qty, true};
-                continue;
-            }
-            }
-        }
+        const MatchOutcome match = step_fifo(*maker, id, side, remaining_qty, owner, group, mode);
 
-        const core::Qty fill = std::min(remaining_qty, maker->open_qty);
+        remaining_qty = match.remaining_qty;
+        traded_qty += match.traded_qty;
 
-        send(Trade{.seq = core::SeqNum{next_seq_++}, .trade_id = core::TradeId{next_trade_++},
-                   .maker_id = maker->id, .taker_id = id,
-                   .price = maker->price, .qty = fill,
-                   .aggressor = side, .last = false});
-
-        if (fill == maker->open_qty) {
-            // The maker is used up.
-            const Order removed = remove_front(maker_side);
-            send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
-                              .side = removed.side, .price = removed.price,
-                              .open_qty = removed.open_qty,
-                              .reason = RemoveReason::Filled, .last = false});
-        } else {
-            // The maker keeps the rest and its place in the queue.
-            const Order reduced = partial_fill_front(maker_side, fill);
-            send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
-                              .side = reduced.side, .price = reduced.price,
-                              .open_qty = reduced.open_qty,
-                              .by = fill,
-                              .reason = ReduceReason::Filled, .last = false});
-        }
-
-        remaining_qty -= fill;
-        traded_qty += fill;
+        if (match.self_match_stop) return {remaining_qty, traded_qty, true};
     }
 
+    return {remaining_qty, traded_qty, false};
+}
+
+OrderBook::MatchOutcome OrderBook::step_fifo(
+    const Order& maker,
+    core::OrderId id,
+    core::Side side,
+    core::Qty qty,
+    core::OwnerId owner,
+    SelfMatchGroup group,
+    std::optional<SelfMatchMode> mode
+) {
+    const bool is_buy = (side == core::Side::Buy);
+    const core::Side maker_side = is_buy ? core::Side::Sell : core::Side::Buy;
+    core::Qty remaining_qty = qty;
+    core::Qty traded_qty = core::Qty{0};
+    if (mode.has_value() && is_self_match(maker, owner, group)) {
+        switch(*mode) {
+        case SelfMatchMode::CancelNewest:
+            return {remaining_qty, traded_qty, true};
+        case SelfMatchMode::CancelOldest: {
+            const Order removed = remove_front(maker_side);
+            send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
+                          .side = removed.side, .price = removed.price,
+                          .open_qty = removed.open_qty,
+                          .reason = RemoveReason::SelfMatch, .last = false});
+            return {remaining_qty, traded_qty, false};
+        }
+        case SelfMatchMode::CancelBoth: {
+            const Order removed = remove_front(maker_side);
+            send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
+                          .side = removed.side, .price = removed.price,
+                          .open_qty = removed.open_qty,
+                          .reason = RemoveReason::SelfMatch, .last = false});
+            return {remaining_qty, traded_qty, true};
+        }
+        case SelfMatchMode::Decrement: {
+            const core::Qty cut = std::min(remaining_qty, maker.open_qty);
+            if (cut == maker.open_qty) {
+                const Order removed = remove_front(maker_side);
+                send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
+                            .side = removed.side, .price = removed.price,
+                            .open_qty = removed.open_qty,
+                            .reason = RemoveReason::SelfMatch, .last = false});
+            } else {
+                const Order reduced = reduce_front(maker_side, cut);
+                send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
+                            .side = reduced.side, .price = reduced.price,
+                            .open_qty = reduced.open_qty, .by = cut,
+                            .reason = ReduceReason::SelfMatch, .last = false});
+            }
+            remaining_qty -= cut;
+            return {remaining_qty, traded_qty, remaining_qty == core::Qty{0}};
+        }
+        }
+    }
+
+    const core::Qty fill = std::min(remaining_qty, maker.open_qty);
+
+    send(Trade{.seq = core::SeqNum{next_seq_++}, .trade_id = core::TradeId{next_trade_++},
+               .maker_id = maker.id, .taker_id = id,
+               .price = maker.price, .qty = fill,
+               .aggressor = side, .last = false});
+
+    if (fill == maker.open_qty) {
+        // The maker is used up.
+        const Order removed = remove_front(maker_side);
+        send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
+                          .side = removed.side, .price = removed.price,
+                          .open_qty = removed.open_qty,
+                          .reason = RemoveReason::Filled, .last = false});
+    } else {
+        // The maker keeps the rest and its place in the queue.
+        const Order reduced = partial_fill_front(maker_side, fill);
+        send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
+                          .side = reduced.side, .price = reduced.price,
+                          .open_qty = reduced.open_qty,
+                          .by = fill,
+                          .reason = ReduceReason::Filled, .last = false});
+    }
+
+    remaining_qty -= fill;
+    traded_qty += fill;
     return {remaining_qty, traded_qty, false};
 }
 
