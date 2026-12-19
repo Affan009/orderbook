@@ -63,6 +63,7 @@
 ## How the book sends events
 
 * Public operations change storage only through private helpers (`insert_resting`, `remove_resting`, `reduce_resting`, `partial_fill_resting`), which never send events. Each public operation sends its own events, so every event carries the right reason and only the final one has `last = true`.
+* Matching is the one exception: `trade_resting`, `remove_self_match` and `reduce_self_match` each change one resting order and send its event, because time priority and pro-rata make the same changes and each is written once (see "The matching loop" in `matching.md`). They always send `last = false`; the operation that called them sends its final event itself.
 * `send` hands one event to the listener with `in_callback_` set around the call. `reject` builds an `OrderRejected`, sends it and returns the same reason, so every refusal is one line (`return reject(...)`) that cannot forget the sequence number or `last`.
 
 ## Alternatives considered

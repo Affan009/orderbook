@@ -54,7 +54,7 @@
 
 * A `Level` holds the orders resting at one price: their queue and their depth. It is a class, unlike `Order`, because it has rules to protect: its depth must always equal the sum of its orders' quantities, and all its orders must have the same side and price. Its queue and depth are private, so only its own functions can change them. An `assert` in `add` checks the side and price rule, in debug builds only.
 * Orders at one price wait in a FIFO queue, which is what gives time priority inside the price level.
-* The queue is a `std::list<Order>`. It adds at the back, takes from the front (on matching, more on that later), and can remove from the middle of the list, each in constant time, given an iterator.
+* The queue is a `std::list<Order>`. It adds at the back, takes from the front (on matching under time priority, see `matching.md`), and can remove from the middle of the list, each in constant time, given an iterator.
 * List iterators are valid even when other elements are removed or added, which is why they can be safely stored by `orders_by_id_`.
 * Each order is a separate list node, scattered in memory (one heap allocation per order), so walking a queue can cause cache misses and affect performance.
 * Note: **Why not `std::vector`?** Removing from the middle would then be an `O(n)` operation, where `n` is the number of orders in the level. It would also invalidate the stored iterators.
@@ -152,7 +152,7 @@
 * When one corruption breaks two rules, the order decides which is reported: an order's own checks (quantity, side, price, time in force, expire date, index entry) come before the level's depth check, and the walk comes before the total. So a wrong quantity is reported as the order's fault, the cause, rather than as the level's wrong depth, its effect.
 * It walks the whole book in `O(n)`, so it runs in tests and verification runs, not on every operation in production, because one operation costs `O(1)` or `O(log n)` and the check would cost far more than the work it checks.
 * Tests break the book on purpose through `OrderBookTestAccess`, a struct the book names as a `friend`. Only test files define it, so production code cannot reach the private storage.
-* It does not yet check that the book is uncrossed (best bid below best ask). A book built from a feed can be briefly crossed in the middle of one event (one exchange action the feed reports as several messages), and is only guaranteed consistent at the end of each event (Databento's `F_LAST` flag). The check will be added later, where it will run at those points.
+* It does not check that the book is uncrossed (best bid below best ask). A book built from a feed can be briefly crossed in the middle of one event (one exchange action the feed reports as several messages), and is only guaranteed consistent at the end of each event (Databento's `F_LAST` flag). So that check is a separate query, `is_crossed()`, run only at those points (see "A crossed book" in `matching.md`).
 
 ## References
 

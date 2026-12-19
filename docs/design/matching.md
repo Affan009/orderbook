@@ -363,6 +363,7 @@
 | `InvalidOwnerId`, `UnknownOrderId`, `ZeroQuantity`, `MarketWithPrice`, `MissingPrice` | refused before any change |
 
 * Only `Unchanged` and `KeptPriority` keep the order's place in the queue.
+* A modify that changes nothing sends only its `OrderModified` (with `last = true`) and keeps the order's place. Cboe has made such a modify lose priority since 2023 (BOE specification, revision 2.11.52); here it keeps it, because nothing about the order changed.
 
 ### The events of a crossing modify
 
