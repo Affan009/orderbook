@@ -806,15 +806,6 @@ Order OrderBook::reduce_front(core::Side side, core::Qty by) {
     return reduce_resting(level.front(), by);
 }
 
-Order OrderBook::partial_fill_front(core::Side side, core::Qty filled_qty) {
-    const bool is_buy = (side == core::Side::Buy);
-    assert(!(is_buy ? bids_.empty() : asks_.empty()) &&
-            "partial_fill_front needs an order on that side");
-
-    Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
-    return partial_fill_resting(level.front(), filled_qty);
-}
-
 OrderBook::MatchOutcome OrderBook::match_orders(
         core::OrderId id,
         core::Side side,
@@ -901,32 +892,46 @@ OrderBook::MatchOutcome OrderBook::step_fifo(
     }
 
     const core::Qty fill = std::min(remaining_qty, maker.open_qty);
+    auto maker_it = (maker_side == core::Side::Buy) ?
+                     bids_.begin()->second.front() : asks_.begin()->second.front();
+
+    trade_resting(maker_it, fill, id, side);
+
+    remaining_qty -= fill;
+    traded_qty += fill;
+    return {remaining_qty, traded_qty, false};
+}
+
+void OrderBook::trade_resting(
+    Level::iterator maker_it,
+    core::Qty fill,
+    core::OrderId taker_id,
+    core::Side taker_side
+) {
+    assert(fill > core::Qty{0} && fill <= maker_it->open_qty &&
+        "Fill must be greater than zero and no more than the maker's open quantity");
 
     send(Trade{.seq = core::SeqNum{next_seq_++}, .trade_id = core::TradeId{next_trade_++},
-               .maker_id = maker.id, .taker_id = id,
-               .price = maker.price, .qty = fill,
-               .aggressor = side, .last = false});
+               .maker_id = maker_it->id, .taker_id = taker_id,
+               .price = maker_it->price, .qty = fill,
+               .aggressor = taker_side, .last = false});
 
-    if (fill == maker.open_qty) {
+    if (fill == maker_it->open_qty) {
         // The maker is used up.
-        const Order removed = remove_front(maker_side);
+        const Order removed = remove_resting(maker_it);
         send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
                           .side = removed.side, .price = removed.price,
                           .open_qty = removed.open_qty,
                           .reason = RemoveReason::Filled, .last = false});
     } else {
         // The maker keeps the rest and its place in the queue.
-        const Order reduced = partial_fill_front(maker_side, fill);
+        const Order reduced = partial_fill_resting(maker_it, fill);
         send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
                           .side = reduced.side, .price = reduced.price,
                           .open_qty = reduced.open_qty,
                           .by = fill,
                           .reason = ReduceReason::Filled, .last = false});
     }
-
-    remaining_qty -= fill;
-    traded_qty += fill;
-    return {remaining_qty, traded_qty, false};
 }
 
 bool OrderBook::can_fill(

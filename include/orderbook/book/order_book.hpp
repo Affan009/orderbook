@@ -179,11 +179,6 @@ private:
     // empty. Returns the order after the cut.
     Order reduce_front(core::Side side, core::Qty by);
 
-    // Part of the front order trades: hands it to partial_fill_resting, which adds `filled_qty`
-    // to its executed_qty and cuts its open quantity by it (less than its open quantity); it
-    // keeps its place. The side must not be empty. Returns the order after the cut.
-    Order partial_fill_front(core::Side side, core::Qty filled_qty);
-
     // How one matching run ended: the quantity the taker has left, the quantity it traded (a
     // Decrement lowers the first without adding to the second), and whether a self-match stopped
     // it (CancelNewest, CancelBoth, or a Decrement that used the taker up), in which case the
@@ -220,6 +215,17 @@ private:
         core::OwnerId owner,
         SelfMatchGroup group,
         std::optional<SelfMatchMode> mode
+    );
+
+    // One trade against one resting order: sends the Trade at the order's price, then removes the
+    // order if `fill` uses it up, or partly fills it (it keeps its place), sending OrderRemoved or
+    // OrderReduced. `fill` must be above zero and no more than its open quantity. If the order was
+    // removed, `maker_it` is invalid afterwards.
+    void trade_resting(
+        Level::iterator maker_it,
+        core::Qty fill,
+        core::OrderId taker_id,
+        core::Side taker_side
     );
 
     // Reads only: whether the taker could trade all of `needed` at prices equal to or better than
