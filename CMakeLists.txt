@@ -85,6 +85,7 @@ add_executable(orderbook_book_tests
     tests/book/owners_test.cpp
     tests/book/self_match_test.cpp
     tests/book/pro_rata_test.cpp
+    tests/book/pro_rata_matching_test.cpp
 )
 target_link_libraries(orderbook_book_tests PRIVATE orderbook::book GTest::gmock GTest::gtest_main)
 target_compile_options(orderbook_book_tests PRIVATE -Wall -Wextra -Wpedantic)

@@ -790,22 +790,6 @@ std::optional<Order> OrderBook::best_front(core::Side side) const {
     return *level.begin();
 }
 
-Order OrderBook::remove_front(core::Side side) {
-    const bool is_buy = (side == core::Side::Buy);
-    assert(!(is_buy ? bids_.empty() : asks_.empty()) && "remove_front needs an order on that side");
-
-    Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
-    return remove_resting(level.front());
-}
-
-Order OrderBook::reduce_front(core::Side side, core::Qty by) {
-    const bool is_buy = (side == core::Side::Buy);
-    assert(!(is_buy ? bids_.empty() : asks_.empty()) && "reduce_front needs an order on that side");
-
-    Level& level = is_buy ? bids_.begin()->second : asks_.begin()->second;
-    return reduce_resting(level.front(), by);
-}
-
 OrderBook::MatchOutcome OrderBook::match_orders(
         core::OrderId id,
         core::Side side,
@@ -826,7 +810,9 @@ OrderBook::MatchOutcome OrderBook::match_orders(
         // The next price is beyond the taker's limit.
         if (limit.has_value() && (is_buy ? *limit < maker->price : *limit > maker->price)) break;
 
-        const MatchOutcome match = step_fifo(*maker, id, side, remaining_qty, owner, group, mode);
+        const MatchOutcome match = (config_.match_rule == MatchRule::Fifo) ?
+                                    step_fifo(*maker, id, side, remaining_qty, owner, group, mode) :
+                                    step_pro_rata(id, side, remaining_qty, owner, group, mode);
 
         remaining_qty = match.remaining_qty;
         traded_qty += match.traded_qty;
@@ -848,42 +834,29 @@ OrderBook::MatchOutcome OrderBook::step_fifo(
 ) {
     const bool is_buy = (side == core::Side::Buy);
     const core::Side maker_side = is_buy ? core::Side::Sell : core::Side::Buy;
-    core::Qty remaining_qty = qty;
-    core::Qty traded_qty = core::Qty{0};
+    auto maker_it = (maker_side == core::Side::Buy) ?
+                     bids_.begin()->second.front() : asks_.begin()->second.front();
+    core::Qty remaining_qty{qty};
+    core::Qty traded_qty{0};
+
     if (mode.has_value() && is_self_match(maker, owner, group)) {
         switch(*mode) {
         case SelfMatchMode::CancelNewest:
             return {remaining_qty, traded_qty, true};
         case SelfMatchMode::CancelOldest: {
-            const Order removed = remove_front(maker_side);
-            send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
-                          .side = removed.side, .price = removed.price,
-                          .open_qty = removed.open_qty,
-                          .reason = RemoveReason::SelfMatch, .last = false});
+            remove_self_match(maker_it);
             return {remaining_qty, traded_qty, false};
         }
         case SelfMatchMode::CancelBoth: {
-            const Order removed = remove_front(maker_side);
-            send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
-                          .side = removed.side, .price = removed.price,
-                          .open_qty = removed.open_qty,
-                          .reason = RemoveReason::SelfMatch, .last = false});
+            remove_self_match(maker_it);
             return {remaining_qty, traded_qty, true};
         }
         case SelfMatchMode::Decrement: {
             const core::Qty cut = std::min(remaining_qty, maker.open_qty);
             if (cut == maker.open_qty) {
-                const Order removed = remove_front(maker_side);
-                send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
-                            .side = removed.side, .price = removed.price,
-                            .open_qty = removed.open_qty,
-                            .reason = RemoveReason::SelfMatch, .last = false});
+                remove_self_match(maker_it);
             } else {
-                const Order reduced = reduce_front(maker_side, cut);
-                send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
-                            .side = reduced.side, .price = reduced.price,
-                            .open_qty = reduced.open_qty, .by = cut,
-                            .reason = ReduceReason::SelfMatch, .last = false});
+                reduce_self_match(maker_it, cut);
             }
             remaining_qty -= cut;
             return {remaining_qty, traded_qty, remaining_qty == core::Qty{0}};
@@ -892,13 +865,87 @@ OrderBook::MatchOutcome OrderBook::step_fifo(
     }
 
     const core::Qty fill = std::min(remaining_qty, maker.open_qty);
-    auto maker_it = (maker_side == core::Side::Buy) ?
-                     bids_.begin()->second.front() : asks_.begin()->second.front();
 
     trade_resting(maker_it, fill, id, side);
 
     remaining_qty -= fill;
     traded_qty += fill;
+    return {remaining_qty, traded_qty, false};
+}
+
+OrderBook::MatchOutcome OrderBook::step_pro_rata(
+    core::OrderId id,
+    core::Side side,
+    core::Qty qty,
+    core::OwnerId owner,
+    SelfMatchGroup group,
+    std::optional<SelfMatchMode> mode
+) {
+    const bool is_buy = side == core::Side::Buy;
+    const core::Side maker_side = is_buy ? core::Side::Sell : core::Side::Buy;
+    Level& level = maker_side == core::Side::Buy ?
+                   bids_.begin()->second : asks_.begin()->second;
+    core::Qty remaining_qty{qty};
+    core::Qty traded_qty{0};
+
+    // Self-match, checked once per level before sharing: any own order at the level counts, even
+    // one whose share would be 0. Acts on them through their stored iterators, then returns.
+    if (mode.has_value()) {
+        makers_.clear();
+        auto it = level.front();
+        for (std::size_t k = 0; k < level.order_count(); ++k, ++it) {
+            if (is_self_match(*it, owner, group)) makers_.push_back(it);
+        }
+        if (!makers_.empty()) {
+            switch(*mode) {
+            case SelfMatchMode::CancelNewest:
+                return {remaining_qty, traded_qty, true};
+            case SelfMatchMode::CancelOldest: {
+                for (auto maker_it : makers_) remove_self_match(maker_it);
+                return {remaining_qty, traded_qty, false};
+            }
+            case SelfMatchMode::CancelBoth: {
+                remove_self_match(makers_[0]);
+                return {remaining_qty, traded_qty, true};
+            }
+            case SelfMatchMode::Decrement: {
+                for (auto maker_it : makers_) {
+                    const core::Qty cut = std::min(remaining_qty, maker_it->open_qty);
+                    if (cut == maker_it->open_qty) {
+                        remove_self_match(maker_it);
+                    } else {
+                        reduce_self_match(maker_it, cut);
+                    }
+                    remaining_qty -= cut;
+                    if (remaining_qty == core::Qty{0}) return {remaining_qty, traded_qty, true};
+                }
+                return {remaining_qty, traded_qty, false};
+            }
+            }
+        }
+    }
+
+    // No own order in the way: work out every share first, then trade from the two lists. The
+    // level is never walked again, because a full fill can erase it.
+    allocations_.clear();
+    makers_.clear();
+    auto it = level.front();
+    for (std::size_t k = 0; k < level.order_count(); ++k, ++it) {
+        allocations_.push_back(Allocation{.open = it->open_qty, .share = core::Qty{0}});
+        makers_.push_back(it);
+    }
+
+    share_pro_rata(allocations_, qty, config_.pro_rata_minimum);
+
+    for (std::size_t i = 0; i < allocations_.size(); ++i) {
+        const core::Qty share = allocations_[i].share;
+        if (share > core::Qty{0}) {
+            trade_resting(makers_[i], share, id, side);
+            remaining_qty -= share;
+            traded_qty += share;
+        }
+    }
+
     return {remaining_qty, traded_qty, false};
 }
 
@@ -934,6 +981,22 @@ void OrderBook::trade_resting(
     }
 }
 
+void OrderBook::remove_self_match(Level::iterator order_it) {
+    const Order removed = remove_resting(order_it);
+    send(OrderRemoved{.seq = core::SeqNum{next_seq_++}, .id = removed.id,
+                      .side = removed.side, .price = removed.price,
+                      .open_qty = removed.open_qty,
+                      .reason = RemoveReason::SelfMatch, .last = false});
+}
+
+void OrderBook::reduce_self_match(Level::iterator order_it, core::Qty by) {
+    const Order reduced = reduce_resting(order_it, by);
+    send(OrderReduced{.seq = core::SeqNum{next_seq_++}, .id = reduced.id,
+                      .side = reduced.side, .price = reduced.price,
+                      .open_qty = reduced.open_qty, .by = by,
+                      .reason = ReduceReason::SelfMatch, .last = false});
+}
+
 bool OrderBook::can_fill(
     core::Side side, std::optional<core::Price> limit, core::Qty needed,
     core::OwnerId owner, SelfMatchGroup group, std::optional<SelfMatchMode> mode
@@ -946,6 +1009,16 @@ bool OrderBook::can_fill(
             if (!mode.has_value()) {
                 if (needed <= level.depth()) return true;
                 needed -= level.depth();
+            } else if (config_.match_rule == MatchRule::ProRata) {
+                // Pro-rata: an own order anywhere at the level stops every trade there, unless
+                // it is cancelled first (CancelOldest); so only the others count.
+                core::Qty others{0};
+                for (const Order& order : level) {
+                    if (!is_self_match(order, owner, group)) others += order.open_qty;
+                    else if (*mode != SelfMatchMode::CancelOldest) return false;
+                }
+                if (needed <= others) return true;
+                needed -= others;
             } else {
                 for (const auto& order : level) {
                     if (is_self_match(order, owner, group)) {
