@@ -133,6 +133,7 @@
 * A negative quantity isn't a rejection, because `Qty` must always be non-negative, so it is a programming error rather than a routine input. The `assert` in `Qty` catches it in debug builds, but is removed in the release builds, so inputs from outside the program must be validated before it becomes a `Qty`.
 * `find_order(id)` returns a copy of the order, wrapped in `std::optional`, so a caller can look at it but cannot change the book through it.
 * `queue_ahead(id)` returns `std::optional<Qty>`: `Qty{0}` means that there are no orders ahead of it, i.e., it is the first in the queue. Nothing means the order is not present in the book. If both returned 0, a cancelled order would look like it is the first in the queue, which would mislead the backtester.
+* On a pro-rata book it is still the order's place, but that place only decides the leftovers; it no longer tells how much must trade first (see "Pro-rata" in `matching.md`).
 * `depth_at` returns `Qty{0}` for an empty price instead, because for a price, "no orders" and "zero depth" are equivalent.
 * `top_levels(side, out)` writes one `DepthLevel` row per level (price, depth and number of orders) into `out`, a buffer the caller owns, and returns the rows it wrote as a read-only `std::span`. The buffer's size is how many levels the caller wants.
 * The caller passes the buffer instead of getting a new `std::vector` back, because a caller may ask after every change to the book, and a new vector would allocate memory on every call. One buffer is reused instead.

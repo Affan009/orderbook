@@ -9,7 +9,7 @@
 
 ## The rules
 
-* Price-time priority: the taker trades with the best price first and, within a price level, with the oldest order first (FIFO).
+* Price-time priority: the taker trades with the best price first and, within a price level, with the oldest order first (FIFO). This is the default; a book can be built to share each level by size instead (see "Pro-rata").
 * A trade happens at the maker's price. A buy at 18748 against an ask at 18745 trades at 18745: the better price goes to the taker.
 * The taker never trades beyond its own limit. Once the next maker's price is worse than the limit, matching stops.
 * Whatever is left of the taker rests at its own limit price, not at the price where it traded.
@@ -85,7 +85,7 @@
 
 * Before any trade, `can_fill(side, limit, needed, owner, group, mode)` asks whether the taker could trade all of `needed` at prices equal to or better than `limit`. The check comes first because a trade cannot be taken back: its events have already gone out.
 * It walks the other side's levels best first, using each level's total (its depth), and stops at the first price beyond the limit. It counts down: it returns true as soon as a level covers what is still needed, and only then subtracts, so `needed` never goes below zero (a `Qty` is never negative).
-* With a self-match mode it counts order by order instead of by level total (see "A FOK with a self-match mode").
+* With a self-match mode it counts order by order instead of by level total, and under pro-rata it looks at the whole level first (see "A FOK with a self-match mode").
 * It only reads the book, so a FOK that is killed leaves every resting order as it was.
 * Example: sells of 60 @ 18745, 30 @ 18750 and 50 @ 18760 rest in the book (sequence numbers 1 to 3). A buy of 100 @ 18750 arrives as a FOK. Within its limit there are 60 + 30 = 90; the 50 at 18760 are beyond it:
 
@@ -128,6 +128,7 @@
 ### When it is checked
 
 * The check is made order by order, when the taker reaches a resting order: after the limit check (an order beyond the limit would not trade anyway) and before the trade. Trades made before that point stand.
+* Under pro-rata it is made once per level instead, before the level is shared (see "Self-match under pro-rata").
 * Example: sells of 30 @ 18745 (#1, another firm), 40 @ 18745 (#2, the taker's own firm) and 50 @ 18746 (#3, another firm) rest in the book (sequence numbers 1 to 3). A buy of 100 @ 18746 (#10) arrives with `CancelNewest`. It trades with #1, reaches #2 and stops; #2 and #3 are untouched:
 
 | seq | Event | Details |
@@ -176,6 +177,7 @@
 * A FOK must trade in full or not at all, so `can_fill` has to predict what matching will do with the firm's own orders. With a mode it walks order by order, because a level's total does not say how much of it is the firm's own:
   * `CancelOldest`: the firm's own orders are skipped, because matching would remove them and carry on.
   * The other three modes: the count stops at the firm's first own order, at any price, because the taker would be stopped or cut there.
+  * Under pro-rata, the whole level is read before deciding: an own order anywhere in it, under any mode but `CancelOldest`, means nobody at that level would trade, so nothing there counts, not even the orders ahead of it. Under `CancelOldest` only the other firms' orders count, as above.
 * Example: sells of 30 (another firm), 40 (the taker's own firm) and 50 (another firm) rest at 18745, in that order. A FOK buy of 60 @ 18745 arrives:
 
 | Mode | What counts | The FOK |
@@ -183,6 +185,8 @@
 | none | 30 + 40 + 50 = 120 | fills |
 | `CancelOldest` | 30 + 50 = 80 | fills, and the 40 is removed |
 | `CancelNewest`, `CancelBoth`, `Decrement` | 30 | is killed (`InsufficientQty`); the book is untouched |
+
+* The same book under pro-rata changes only the last row: nothing counts, because the 40 is somewhere in the level. Here the FOK is killed either way; it differs from time priority when the orders ahead of the firm's own would have been enough (a FOK of 20 fills under time priority and is killed under pro-rata).
 
 ## `submit_order` step by step
 
@@ -221,23 +225,80 @@
 
 ## The matching loop
 
-* `match_orders` is one loop. Each pass looks at the front order of the other side's best level, stops if there is none or its price is beyond the taker's limit, trades the smaller of the two quantities, and then removes or partly fills the maker. It ends when nothing is left of the taker.
-* When the maker is the taker's own firm's and a mode applies, the pass follows the mode instead of trading (see "Self-match prevention").
-* It reaches storage only through private operations:
+* `match_orders` is one loop. Each pass looks at the front order of the other side's best level and stops if there is none or its price is beyond the taker's limit. Then it hands the pass to one step, chosen by the book's `match_rule`, and takes back what that pass did (`MatchOutcome`). It ends when nothing is left of the taker, or when a self-match stops it.
+* `step_fifo` (time priority) trades the smaller of the two quantities with the front order, and then removes or partly fills it. When that order is the taker's own firm's and a mode applies, it follows the mode instead of trading (see "Self-match prevention").
+* `step_pro_rata` deals with the whole level at once (see "Pro-rata").
+* They reach storage only through private operations:
 
 | Operation | What it does |
 |---|---|
 | `best_front(side)` | a copy of the front order of that side's best level, or nothing if the side is empty |
-| `remove_front(side)` | removes that order (and its level if it empties); returns it |
-| `partial_fill_front(side, filled_qty)` | part of that order trades: cuts its open quantity by `filled_qty`, adds `filled_qty` to its `executed_qty`, and keeps its place; returns it after the cut |
-| `reduce_front(side, by)` | cuts that order's open quantity by `by` without a trade, so its `executed_qty` stays, and it keeps its place; returns it after the cut (used by `Decrement`) |
+| `trade_resting(order, fill, taker, side)` | one trade: sends the `Trade` at the order's price, then removes the order if `fill` uses it up (`OrderRemoved`, `Filled`), or partly fills it so it keeps its place (`OrderReduced`, `Filled`) |
+| `remove_self_match(order)` | removes the order without a trade (`OrderRemoved`, `SelfMatch`) |
+| `reduce_self_match(order, by)` | cuts the order by `by` without a trade, so its `executed_qty` stays, and it keeps its place (`OrderReduced`, `SelfMatch`; used by `Decrement`) |
 | `insert_resting(order)` | puts an order at the back of its level (used for the remainder) |
 
-* The loop only ever touches the front of the best level, so it needs no iterator into storage. When a level empties, the next `best_front` simply lands on the next level.
-* The loop only holds copies, so it cannot record a fill on the real order itself. `partial_fill_front` does it, because it is the operation that reaches the stored order: it finds the front order and hands it to `partial_fill_resting`, the helper that counts every fill (see `book.md`). It is named "partial" because an order that is used up goes through `remove_front` instead, and "filled" alone already means used up everywhere else in the book.
-* `remove_front`, `reduce_front` and `partial_fill_front` assert that the side is not empty: they are only called right after `best_front` found a maker, so an empty side there is a bug, not a routine case.
+* The three in the middle take the iterator of the order they change, and send its event themselves, so each kind of change is written once for both rules. A step gets the iterator from the level at the start of its pass: the front order under time priority, or any order of the level under pro-rata.
+* Removing an order makes its iterator invalid, and removing the last order of a level erases the level too. So a step uses an iterator only until its order changes, and never comes back to a level it may have emptied: each pass gets the best level afresh with `best_front`, and when a level empties, it simply lands on the next one.
+* `trade_resting` is the one place a trade is recorded. It hands a partly filled order to `partial_fill_resting`, the helper that counts every fill (see `book.md`), and it asserts that `fill` is above zero and no more than the order's open quantity.
 * It is a loop, not a function calling itself once per maker: a sweep through 100,000 orders would otherwise go 100,000 calls deep.
 * Each event is built from the order the change returned, so a reduced maker reports what it has left.
+
+## Pro-rata
+
+* Under time priority, the oldest order at a price takes everything until it is filled, so being first in the queue is all that matters. Under pro-rata, every order at the best price gets a part of each incoming order, in proportion to its size, so a large order is not shut out by a small one that came first.
+* It is a book setting, fixed when the book is built: `OrderBook(listener, BookConfig{.match_rule = MatchRule::ProRata, .pro_rata_minimum = Qty{2}})`. `match_rule` is `MatchRule::Fifo` by default; `pro_rata_minimum` is 1 by default.
+
+### How a level is shared
+
+* For each order at the level: share = its open quantity × the incoming quantity / the level's total, rounded down. A share under `pro_rata_minimum` becomes 0, so nobody is sent a trade too small to be worth it. A minimum of 0 behaves like 1, because a share under 1 is already 0.
+* Rounding down leaves a few lots over. They go to the oldest orders first, with no minimum, each order up to what it has open. So the shares always add up to the incoming quantity, and time still decides the leftovers.
+* An incoming order at least as large as the level fills every order whole: there is nothing to share.
+* `share_pro_rata(allocations, incoming, minimum)` does only this arithmetic, on a list of `Allocation { open, share }` entries, oldest first. It knows nothing about the book, so it is tested on plain numbers. Open quantity × incoming quantity can be too big for 64 bits, so the product is worked out in 128 bits.
+* Example: sells of 10 (A), 25 (B) and 5 (C) rest at 10000, in that order (sequence numbers 1 to 3). A buy of 12 @ 10000 arrives. The level's total is 40, so the shares are 10 × 12 / 40 = 3, 25 × 12 / 40 = 7 and 5 × 12 / 40 = 1, which add up to 11; the 1 left goes to A, the oldest. A trades 4, B 7, C 1:
+
+| seq | Event | Details |
+|---|---|---|
+| 4 | `OrderAccepted` | buy 12 @ 10000 |
+| 5–6 | `Trade`, `OrderReduced` | A, 4 @ 10000; 6 left |
+| 7–8 | `Trade`, `OrderReduced` | B, 7 @ 10000; 18 left |
+| 9–10 | `Trade`, `OrderReduced` | C, 1 @ 10000; 4 left |
+| 11 | `OrderEnded` | 0 left, `Filled`, `last = true` |
+
+* With `pro_rata_minimum = 2`, C's share of 1 becomes 0 and the 2 left go to A: A trades 5, B 7, and C gets no event at all.
+* Each order with a share gets one `Trade`, in queue order, followed by its own change, the same pair as in a sweep. Its rounded share and any leftover go out as one trade. Every order keeps its place, so a later leftover still goes to the oldest.
+* Only the sharing changes. The price walk, the limit, IOC, FOK and market orders, and how the taker rests or ends, are the same as under time priority. A taker larger than the level fills it whole and moves to the next price, where the next level is shared on its own.
+* `queue_ahead` still gives what rests ahead of an order at its price, but under pro-rata that is only its place, which decides the leftovers. It no longer tells how much must trade before the order does.
+
+### Trading a whole level
+
+* A full fill erases its order, and the last one erases the level. So `step_pro_rata` works out every share before the first trade, and then trades from its own lists, never walking the level again.
+* It fills two lists in one read of the level: `allocations_` (open quantity and share) and `makers_` (the order's iterator, at the same index). The shares are worked out, and each order whose share is above 0 trades through `trade_resting`. Each stored iterator is used once, for its own order, and a trade can only erase that order, so the others stay valid.
+* The two lists are members of the book, reused for every level: they are cleared, not freed, so after the first few levels matching allocates no memory. Between matches they may still hold iterators to orders that are gone; nothing reads them before the next clear.
+
+### Self-match under pro-rata
+
+* Under pro-rata, any order at the level could get a share, so every own order at the level counts, even one whose share would be 0, and even one behind orders that would cover the taker. The check is made once per level, before sharing:
+
+| `SelfMatchMode` | At that level |
+|---|---|
+| `CancelNewest` | nobody trades; what is left of the taker is cancelled |
+| `CancelOldest` | every own order is removed; the other orders share the taker |
+| `CancelBoth` | nobody trades; the oldest own order and what is left of the taker are cancelled; other own orders stay |
+| `Decrement` | own orders and the taker shrink by the same quantity, oldest own order first, until one side is used up; a taker with something left is shared among the other orders |
+
+* `step_pro_rata` keeps the own orders' iterators in `makers_` (it is free at that point), acts on them, and returns with nothing traded. Removing orders can erase the level, so it does not share in the same pass: `match_orders` calls again, gets the best level afresh, finds no own order there any more, and shares. Trades at earlier levels stand.
+* Example: sells of 100 (A, another firm), 200 (B, another firm) and 50 (M, the taker's own firm) rest at 10000, in that order (sequence numbers 1 to 3). A buy of 200 @ 10000 arrives:
+
+| Mode | Events after `OrderAccepted` | Result |
+|---|---|---|
+| none | trades: A 58, B 114, M 28 (floors 57, 114, 28; the 1 left to A) | `Filled` |
+| `CancelNewest` | `OrderEnded`, 200 unfilled, `SelfMatch` | `Cancelled` |
+| `CancelOldest` | `OrderRemoved` M (`SelfMatch`); trades: A 67, B 133 (200 over 100 and 200: 66 and 133, the 1 left to A) | `Filled` |
+| `CancelBoth` | `OrderRemoved` M (`SelfMatch`); `OrderEnded`, 200 unfilled, `SelfMatch` | `Cancelled` |
+| `Decrement` | `OrderRemoved` M (`SelfMatch`, all 50 cut); trades: A 50, B 100 (150 over 100 and 200) | `Filled` |
+
+* Under time priority, the same buy with `CancelNewest` trades 100 with A and 100 with B and never reaches M. Under pro-rata, M would have got a share, so nobody at the level trades.
 
 ## Three quantities of an order
 
@@ -344,7 +405,7 @@
 
 * Matching written inside `submit_order`: fine for one entry point, but any other call that may trade would need its own copy, so the loop is a separate function.
 * The loop reading the level maps directly: shorter, but tied to this storage. Written over a few small operations, the same loop works for any storage that provides them.
-* The loop holding iterators into a level: faster to write at first, but an iterator becomes invalid once its order or level is erased.
+* The loop keeping an iterator from one pass to the next: one lookup fewer, but an iterator becomes invalid once its order or level is erased. Each pass gets the best level afresh instead.
 * `modify_order` calling `submit_order` for an order that loses priority: shorter, but `submit_order` sends `OrderAccepted` and refuses an id that is in the book, so it would report a modify as a new order. Both share `match_orders` instead, and each rests or ends the order itself.
 * A modify's quantity as the new open quantity: simpler to read, but a fill on the way can make the trader trade more than they ever asked for.
 * A modify that sends the change itself ("3 fewer"): also safe against fills on the way, but sending it twice applies it twice, while a total sent twice is still the same total.
@@ -372,15 +433,25 @@
 * A decrement that cuts only the open quantity and keeps the total: the trader's total stays as sent, but the book must store the prevented quantity in every order, or a later modify would bring it back.
 * Working out what traded by subtraction: no extra count, but it is wrong as soon as a decrement cuts the taker.
 * `can_fill` always walking the orders: one path instead of two, but a FOK without a mode would read every order where one total per level is enough.
+* The share worked out inside the book, reading the level directly: one function fewer, but the arithmetic could then only be tested through whole orders and events. On plain numbers it is tested on its own.
+* The pro-rata trades walking the level beside the list of shares: no second list, but a full fill can erase the level, and the walk must then never compare with the level's end. Each share keeps its order's iterator beside it instead.
+* Order ids in that list instead of iterators: a stale id fails a lookup instead of pointing at freed memory, but every trade pays for a lookup, and no order is erased between filling the list and trading.
+* Leftovers to the largest share, or shares rounded up: some venues do one or the other. Rounding down and giving the rest to the oldest keeps time as the tie-break, as it is under time priority.
+* Self-match under pro-rata checked only for own orders that would get a share: fewer orders cancelled, but whether an order gets a share depends on how the others round, and the venues that check per level count every own order that could have traded.
+* Under pro-rata, applying a self-match mode and sharing in the same pass: one read of the level fewer, but a removal can erase the level, and the pass would then have to find the next one itself. Returning and letting `match_orders` call again reuses the loop's own checks.
+* Under pro-rata, `CancelBoth` removing every own order at the level: but no venue found does that; the one that writes the rule down cancels only the first own order and the incoming one.
 
 ## References
 
 - Donadio, S., Ghosh, S., & Rossier, R. (2022). *Developing High-Frequency Trading Systems*. Packt.
 - Ghosh, S. (2023). *Building Low Latency Applications with C++*. Packt. https://github.com/PacktPublishing/Building-Low-Latency-Applications-with-CPP
 - CME Group. *CME Globex Matching Algorithm Steps*. https://cmegroupclientsite.atlassian.net/wiki/spaces/EPICSANDBOX/pages/457218521
+- CME Group. *Supported Matching Algorithms*. https://cmegroupclientsite.atlassian.net/wiki/spaces/EPICSANDBOX/pages/457218479
+- CME Group. *Globex Self-Match Prevention*. https://cmegroupclientsite.atlassian.net/wiki/spaces/EPICSANDBOX/pages/457640025
 - CME Group. *Order Functionalities*. https://cmegroupclientsite.atlassian.net/wiki/spaces/EPICSANDBOX/pages/457414497/Order+Functionalities
 - CME Group. *Order Qualifiers*. https://cmegroupclientsite.atlassian.net/wiki/spaces/EPICSANDBOX/pages/457574357
 - Eurex. *T7 Release 15.0 Functional Reference, Part 1*.
+- NYSE. *Rule 7.31, Orders and Modifiers* (self-trade prevention).
 - Nasdaq. *OUCH 5.0 Specification*. https://www.nasdaqtrader.com/content/technicalsupport/specifications/TradingProducts/OUCH5.0.pdf
 - Nasdaq. *TotalView-ITCH 5.0 Specification*. https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHSpecification.pdf
 - Cboe. *Cboe Titanium U.S. Options BOE Specification*. https://www.cboe.com/document/tech-spec/content/technical-specifications/cboe-titanium-u.s.-options-boe-specification
