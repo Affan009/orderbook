@@ -1,5 +1,7 @@
 # orderbook
 
+[![CI](https://github.com/Affan009/orderbook/actions/workflows/ci.yml/badge.svg)](https://github.com/Affan009/orderbook/actions/workflows/ci.yml)
+
 A C++ implementation of a limit order book.
 
 ## Background
@@ -27,6 +29,7 @@ ctest --preset <preset>
 ```
 
 * Everything was tested on Ubuntu 22.04 under WSL2.
+* Every push is built and tested on GitHub Actions (`.github/workflows/ci.yml`): both presets on Ubuntu 22.04, with compiler warnings treated as errors.
 
 ## Usage
 
