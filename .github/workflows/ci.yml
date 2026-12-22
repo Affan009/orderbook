@@ -6,7 +6,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-26.04]
+        os: [ubuntu-26.04]
         preset: [asan, release]
     steps:
       - uses: actions/checkout@v7

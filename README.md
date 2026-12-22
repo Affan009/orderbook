@@ -13,7 +13,7 @@ A C++ implementation of a limit order book.
 
 ## Build
 
-* Requirements: C++20, GCC 11.4.0, CMake >= 3.22, Ninja 1.10.1, libgtest-dev 1.11
+* Requirements: C++20, GCC 15.2.0, CMake >= 3.22, Ninja 1.13.2, libgtest-dev 1.17
 
 * Two build presets are available: `release` which enables compiler optimizations and `asan` compiles without optimizations and enables sanitizers: AddressSanitizer and UndefinedBehaviorSanitizer for debugging.
 
@@ -28,8 +28,8 @@ cmake --build --preset <preset>
 ctest --preset <preset>
 ```
 
-* Everything was tested on Ubuntu 22.04 under WSL2.
-* Every push is built and tested on GitHub Actions (`.github/workflows/ci.yml`): both presets on Ubuntu 22.04, with compiler warnings treated as errors.
+* Everything was tested on Ubuntu 26.04.
+* Every push is built and tested on GitHub Actions (`.github/workflows/ci.yml`): both presets on Ubuntu 26.04, with compiler warnings treated as errors.
 
 ## Usage
 
