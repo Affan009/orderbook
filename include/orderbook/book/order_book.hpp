@@ -15,6 +15,7 @@
 #include "orderbook/book/order.hpp"
 #include "orderbook/book/pro_rata.hpp"
 #include "orderbook/book/results.hpp"
+#include "orderbook/book/snapshot.hpp"
 #include "orderbook/core/types.hpp"
 
 namespace orderbook::book {
@@ -157,6 +158,9 @@ public:
     [[nodiscard]] std::span<const DepthLevel> top_levels(
         core::Side side, std::span<DepthLevel> out
     ) const;
+    // Copies every resting order, to compare two books or save one. It allocates memory and walks
+    // the whole book, so it is not for the matching path.
+    [[nodiscard]] BookSnapshot snapshot() const;
     void print_book(std::ostream& out) const;
     [[nodiscard]] std::optional<InvariantViolation> check_invariants() const;
 

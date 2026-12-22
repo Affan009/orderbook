@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include "orderbook/book/order_book.hpp"
+#include "orderbook/book/snapshot.hpp"
 
 // ---------- Readable failure messages ----------
 // Prices, ids, sequence numbers (StrongType) and quantities (Qty, its own class) print as their
@@ -103,6 +104,23 @@ inline void PrintTo(const OrderModified& e, std::ostream* os) {
 inline void PrintTo(const DepthLevel& row, std::ostream* os) {
     *os << "Level{price=" << row.price.value() << " qty=" << row.qty.value()
         << " orders=" << row.order_count << "}";
+}
+inline void PrintTo(const OrderRow& row, std::ostream* os) {
+    *os << "Row{id=" << row.id.value() << " owner=" << row.owner.value()
+        << " tif=" << static_cast<int>(row.time_in_force)
+        << " expires=" << static_cast<int>(row.expire_date.year()) << '-'
+        << static_cast<unsigned>(row.expire_date.month()) << '-'
+        << static_cast<unsigned>(row.expire_date.day())
+        << " group=" << static_cast<int>(row.self_match_group)
+        << " price=" << row.price.value() << " open=" << row.open_qty.value()
+        << " executed=" << row.executed_qty.value()
+        << " arrival_ns=" << row.arrival_time.time_since_epoch().count() << "}";
+}
+inline void PrintTo(const BookSnapshot& snapshot, std::ostream* os) {
+    *os << "bids:";
+    for (const OrderRow& row : snapshot.bids) { *os << "\n  "; PrintTo(row, os); }
+    *os << "\nasks:";
+    for (const OrderRow& row : snapshot.asks) { *os << "\n  "; PrintTo(row, os); }
 }
 inline void PrintTo(const BookCleared& e, std::ostream* os) {
     *os << "Cleared{seq=" << e.seq.value() << " last=" << e.last << "}";

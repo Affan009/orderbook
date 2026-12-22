@@ -79,6 +79,7 @@ add_executable(orderbook_book_tests
     tests/book/expiry_test.cpp
     tests/book/clear_test.cpp
     tests/book/levels_test.cpp
+    tests/book/snapshot_test.cpp
     tests/book/execute_test.cpp
     tests/book/modify_test.cpp
     tests/book/in_flight_test.cpp

@@ -15,6 +15,16 @@ namespace orderbook::book {
 namespace {
 // Shared by every book built without a listener; it has no state, so sharing is safe.
 NullListener null_listener;
+
+OrderRow to_row(const Order& order) {
+    return OrderRow{.id = order.id, .owner = order.owner,
+                    .time_in_force = order.time_in_force,
+                    .expire_date = order.expire_date,
+                    .self_match_group = order.self_match_group,
+                    .price = order.price, .open_qty = order.open_qty,
+                    .executed_qty = order.executed_qty,
+                    .arrival_time = order.arrival_time};
+}
 } // namespace
 
 OrderBook::OrderBook() : listener_{&null_listener} {}
@@ -669,6 +679,21 @@ std::span<const DepthLevel> OrderBook::top_levels(
     }
 
     return out.first(written);
+}
+
+BookSnapshot OrderBook::snapshot() const {
+    BookSnapshot book_snapshot;
+    for (const auto& [price, level] : bids_) {
+        for (const auto& order : level) {
+            book_snapshot.bids.push_back(to_row(order));
+        }
+    }
+    for (const auto& [price, level] : asks_) {
+        for (const auto& order : level) {
+            book_snapshot.asks.push_back(to_row(order));
+        }
+    }
+    return book_snapshot;
 }
 
 void OrderBook::print_book(std::ostream& out) const {
