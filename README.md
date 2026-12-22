@@ -13,7 +13,7 @@ A C++ implementation of a limit order book.
 
 ## Build
 
-* Requirements: C++20, GCC 15.2.0, CMake >= 3.22, Ninja 1.13.2, libgtest-dev 1.17
+* Requirements: C++23, GCC 15.2.0, CMake >= 3.22, Ninja 1.13.2, libgtest-dev 1.17
 
 * Two build presets are available: `release` which enables compiler optimizations and `asan` compiles without optimizations and enables sanitizers: AddressSanitizer and UndefinedBehaviorSanitizer for debugging.
 
