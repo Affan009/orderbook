@@ -1,14 +1,15 @@
 #include "orderbook/book/snapshot.hpp"
 #include "orderbook/core/fnv1a.hpp"
+#include "orderbook/core/types.hpp"
 
 namespace orderbook::book {
 
 namespace {
 
-// Adds one side: its marker, how many rows follow, then every field of every row. The marker
-// and the count keep a bid from hashing like the same order as an ask.
-void hash_list(core::Fnv1a& hasher, std::uint64_t marker, const std::vector<OrderRow>& rows) {
-    hasher.add(marker);
+// Adds one list: its side, how many rows follow, then every field of every row. A row does not
+// name its side, so without it a bid would hash like the same order as an ask.
+void hash_list(core::Fnv1a& hasher, core::Side side, const std::vector<OrderRow>& rows) {
+    hasher.add(static_cast<std::uint64_t>(side));
     hasher.add(rows.size());
     for (const auto& [id, owner, time_in_force, expire_date, self_match_group,
                   price, open_qty, executed_qty, arrival_time] : rows) {
@@ -30,8 +31,8 @@ void hash_list(core::Fnv1a& hasher, std::uint64_t marker, const std::vector<Orde
 
 // Like hash_list, with only the fields a public feed shows. All nine are named on purpose: a new
 // field stops the build here until someone decides whether it is public.
-void hash_public_list(core::Fnv1a& hasher, std::uint64_t marker, const std::vector<OrderRow>& rows) {
-    hasher.add(marker);
+void hash_public_list(core::Fnv1a& hasher, core::Side side, const std::vector<OrderRow>& rows) {
+    hasher.add(static_cast<std::uint64_t>(side));
     hasher.add(rows.size());
     for (const auto& [id, owner, time_in_force, expire_date, self_match_group,
                   price, open_qty, executed_qty, arrival_time] : rows) {
@@ -45,15 +46,15 @@ void hash_public_list(core::Fnv1a& hasher, std::uint64_t marker, const std::vect
 
 std::uint64_t state_hash(const BookSnapshot& snapshot) {
     core::Fnv1a hasher;
-    hash_list(hasher, 1, snapshot.bids);
-    hash_list(hasher, 2, snapshot.asks);
+    hash_list(hasher, core::Side::Buy, snapshot.bids);
+    hash_list(hasher, core::Side::Sell, snapshot.asks);
     return hasher.value();
 }
 
 std::uint64_t public_state_hash(const BookSnapshot& snapshot) {
     core::Fnv1a hasher;
-    hash_public_list(hasher, 1, snapshot.bids);
-    hash_public_list(hasher, 2, snapshot.asks);
+    hash_public_list(hasher, core::Side::Buy, snapshot.bids);
+    hash_public_list(hasher, core::Side::Sell, snapshot.asks);
     return hasher.value();
 }
 

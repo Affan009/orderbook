@@ -1,12 +1,12 @@
 // state_hash: one number for everything that rests in a book, worked out from its snapshot.
 //
 // What goes into the hash, in this order (every item is one Fnv1a::add):
-// - bids: the marker 1, the number of rows, then the rows;
-// - asks: the marker 2, the number of rows, then the rows;
+// - bids: the side (Buy, 0), the number of rows, then the rows;
+// - asks: the side (Sell, 1), the number of rows, then the rows;
 // - a row: its fields in the order OrderRow lists them; the expire date as year, month, day; the
 //   arrival time as nanoseconds; an enum as its number.
 //
-// public_state_hash: the same for what a public feed shows. The markers and counts stay; a row is
+// public_state_hash: the same for what a public feed shows. The sides and counts stay; a row is
 // only its id, price and open quantity. A trader who rebuilt the book from the feed gets the same
 // number as the exchange, although their copy has no owners, dates or executed quantities.
 //
@@ -86,15 +86,15 @@ std::vector<std::pair<std::string, OrderRow>> rows_with_one_change() {
 
 // ---------- Known hashes ----------
 
-// Nothing rests, but the markers and the two zero counts still go in.
+// Nothing rests, but the two sides and the two zero counts still go in.
 TEST(StateHashTest, AnEmptyBookGivesTheKnownHash) {
-    EXPECT_EQ(state_hash(BookSnapshot{}), 0xa5258921d0bee5a6ULL);
+    EXPECT_EQ(state_hash(BookSnapshot{}), 0xbd83fab03a75dd64ULL);
 }
 
 TEST(StateHashTest, ABookWithBothSidesGivesTheKnownHash) {
     const BookSnapshot snapshot{.bids = {bid_row(), second_bid_row()}, .asks = {ask_row()}};
 
-    EXPECT_EQ(state_hash(snapshot), 0x29e72a002ee45565ULL);
+    EXPECT_EQ(state_hash(snapshot), 0xad282ea242f0c7abULL);
 }
 
 // ---------- What must change the hash ----------
@@ -134,13 +134,13 @@ TEST(StateHashTest, TheOrderOfTheRowsCounts) {
 // ---------- What a public feed shows ----------
 
 TEST(PublicStateHashTest, AnEmptyBookGivesTheKnownHash) {
-    EXPECT_EQ(public_state_hash(BookSnapshot{}), 0xa5258921d0bee5a6ULL);
+    EXPECT_EQ(public_state_hash(BookSnapshot{}), 0xbd83fab03a75dd64ULL);
 }
 
 TEST(PublicStateHashTest, ABookWithBothSidesGivesTheKnownHash) {
     const BookSnapshot snapshot{.bids = {bid_row(), second_bid_row()}, .asks = {ask_row()}};
 
-    EXPECT_EQ(public_state_hash(snapshot), 0xc83cc81aba16a058ULL);
+    EXPECT_EQ(public_state_hash(snapshot), 0x21a33bf632dbcc4eULL);
 }
 
 // The id, price and open quantity change the hash; every other field must leave it alone.
