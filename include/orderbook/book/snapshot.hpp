@@ -38,4 +38,8 @@ struct BookSnapshot {
 // checkpoints, not after every event.
 std::uint64_t state_hash(const BookSnapshot& snapshot);
 
+// The same, but only from what a public feed shows: id, side, price, open quantity and queue
+// order. A trader who rebuilt the book from the feed can compare theirs with the exchange's.
+std::uint64_t public_state_hash(const BookSnapshot& snapshot);
+
 } // namespace orderbook::book

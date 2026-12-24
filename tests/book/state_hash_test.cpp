@@ -6,24 +6,34 @@
 // - a row: its fields in the order OrderRow lists them; the expire date as year, month, day; the
 //   arrival time as nanoseconds; an enum as its number.
 //
-// The two known hashes below come from a separate Python program that follows this list.
+// public_state_hash: the same for what a public feed shows. The markers and counts stay; a row is
+// only its id, price and open quantity. A trader who rebuilt the book from the feed gets the same
+// number as the exchange, although their copy has no owners, dates or executed quantities.
+//
+// The known hashes below come from a separate Python program that follows these lists.
 
 #include <chrono>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "orderbook/book/order_book.hpp"
 #include "orderbook/book/snapshot.hpp"
 
 using namespace std::chrono_literals;
 using namespace orderbook::core;
+using orderbook::book::ApplyAddResult;
 using orderbook::book::BookSnapshot;
 using orderbook::book::no_self_match_group;
+using orderbook::book::OrderBook;
 using orderbook::book::OrderRow;
+using orderbook::book::public_state_hash;
 using orderbook::book::SelfMatchGroup;
 using orderbook::book::state_hash;
+using orderbook::book::SubmitResult;
 using orderbook::book::TimeInForce;
 
 namespace {
@@ -119,4 +129,57 @@ TEST(StateHashTest, WhereTheBidsEndCounts) {
 TEST(StateHashTest, TheOrderOfTheRowsCounts) {
     EXPECT_NE(state_hash({.bids = {bid_row(), second_bid_row()}, .asks = {}}),
               state_hash({.bids = {second_bid_row(), bid_row()}, .asks = {}}));
+}
+
+// ---------- What a public feed shows ----------
+
+TEST(PublicStateHashTest, AnEmptyBookGivesTheKnownHash) {
+    EXPECT_EQ(public_state_hash(BookSnapshot{}), 0xa5258921d0bee5a6ULL);
+}
+
+TEST(PublicStateHashTest, ABookWithBothSidesGivesTheKnownHash) {
+    const BookSnapshot snapshot{.bids = {bid_row(), second_bid_row()}, .asks = {ask_row()}};
+
+    EXPECT_EQ(public_state_hash(snapshot), 0xc83cc81aba16a058ULL);
+}
+
+// The id, price and open quantity change the hash; every other field must leave it alone.
+TEST(PublicStateHashTest, OnlyTheFieldsAFeedShowsCount) {
+    const std::set<std::string> shown{"id", "price", "open_qty"};
+    const auto bid = public_state_hash({.bids = {bid_row()}, .asks = {}});
+    const auto ask = public_state_hash({.bids = {}, .asks = {bid_row()}});
+    for (const auto& [name, row] : rows_with_one_change()) {
+        const bool counts = shown.contains(name);
+        EXPECT_EQ(public_state_hash({.bids = {row}, .asks = {}}) != bid, counts) << name;
+        EXPECT_EQ(public_state_hash({.bids = {}, .asks = {row}}) != ask, counts) << name;
+    }
+}
+
+TEST(PublicStateHashTest, TheSideAndTheQueueOrderCount) {
+    const auto original = public_state_hash({.bids = {bid_row(), second_bid_row()}, .asks = {}});
+
+    EXPECT_NE(public_state_hash({.bids = {second_bid_row(), bid_row()}, .asks = {}}), original);
+    EXPECT_NE(public_state_hash({.bids = {bid_row()}, .asks = {second_bid_row()}}), original);
+    EXPECT_NE(public_state_hash({.bids = {}, .asks = {bid_row(), second_bid_row()}}), original);
+}
+
+// The exchange's bid asked for 100 and 30 of it traded. A trader who joins after that is told
+// only "a bid of 70 rests at 18742", at a later time. Both have the right book: the public hashes
+// agree, the full ones cannot.
+TEST(PublicStateHashTest, ATraderWhoJoinedLateAgreesWithTheExchange) {
+    OrderBook exchange;
+    ASSERT_EQ(exchange.submit_order({.id = OrderId{5}, .owner = OwnerId{8}, .side = Side::Buy,
+                                     .price = Price{18742}, .total_qty = Qty{100},
+                                     .arrival_time = Timestamp{11ns}}),
+              SubmitResult::Rested);
+    ASSERT_EQ(exchange.submit_order({.id = OrderId{6}, .owner = OwnerId{9}, .side = Side::Sell,
+                                     .price = Price{18742}, .total_qty = Qty{30},
+                                     .arrival_time = Timestamp{12ns}}),
+              SubmitResult::Filled);
+    OrderBook trader;
+    ASSERT_EQ(trader.apply_add(OrderId{5}, Side::Buy, Price{18742}, Qty{70}, Timestamp{20ns}),
+              ApplyAddResult::Accepted);
+
+    EXPECT_EQ(public_state_hash(trader.snapshot()), public_state_hash(exchange.snapshot()));
+    EXPECT_NE(state_hash(trader.snapshot()), state_hash(exchange.snapshot()));
 }

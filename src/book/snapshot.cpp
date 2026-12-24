@@ -28,12 +28,32 @@ void hash_list(core::Fnv1a& hasher, std::uint64_t marker, const std::vector<Orde
     }
 }
 
+// Like hash_list, with only the fields a public feed shows. All nine are named on purpose: a new
+// field stops the build here until someone decides whether it is public.
+void hash_public_list(core::Fnv1a& hasher, std::uint64_t marker, const std::vector<OrderRow>& rows) {
+    hasher.add(marker);
+    hasher.add(rows.size());
+    for (const auto& [id, owner, time_in_force, expire_date, self_match_group,
+                  price, open_qty, executed_qty, arrival_time] : rows) {
+        hasher.add(static_cast<std::uint64_t>(id.value()));
+        hasher.add(static_cast<std::uint64_t>(price.value()));
+        hasher.add(static_cast<std::uint64_t>(open_qty.value()));
+    }
+}
+
 } // namespace
 
 std::uint64_t state_hash(const BookSnapshot& snapshot) {
     core::Fnv1a hasher;
     hash_list(hasher, 1, snapshot.bids);
     hash_list(hasher, 2, snapshot.asks);
+    return hasher.value();
+}
+
+std::uint64_t public_state_hash(const BookSnapshot& snapshot) {
+    core::Fnv1a hasher;
+    hash_public_list(hasher, 1, snapshot.bids);
+    hash_public_list(hasher, 2, snapshot.asks);
     return hasher.value();
 }
 
