@@ -1,0 +1,122 @@
+// state_hash: one number for everything that rests in a book, worked out from its snapshot.
+//
+// What goes into the hash, in this order (every item is one Fnv1a::add):
+// - bids: the marker 1, the number of rows, then the rows;
+// - asks: the marker 2, the number of rows, then the rows;
+// - a row: its fields in the order OrderRow lists them; the expire date as year, month, day; the
+//   arrival time as nanoseconds; an enum as its number.
+//
+// The two known hashes below come from a separate Python program that follows this list.
+
+#include <chrono>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+#include "orderbook/book/snapshot.hpp"
+
+using namespace std::chrono_literals;
+using namespace orderbook::core;
+using orderbook::book::BookSnapshot;
+using orderbook::book::no_self_match_group;
+using orderbook::book::OrderRow;
+using orderbook::book::SelfMatchGroup;
+using orderbook::book::state_hash;
+using orderbook::book::TimeInForce;
+
+namespace {
+
+// A row in which every field has its own value.
+OrderRow bid_row() {
+    return {.id = OrderId{5}, .owner = OwnerId{8}, .time_in_force = TimeInForce::GTD,
+            .expire_date = MarketDate{std::chrono::year{2026} / 12 / 31},
+            .self_match_group = SelfMatchGroup{3}, .price = Price{18742}, .open_qty = Qty{70},
+            .executed_qty = Qty{30}, .arrival_time = Timestamp{11ns}};
+}
+
+OrderRow second_bid_row() {
+    return {.id = OrderId{6}, .owner = OwnerId{1}, .time_in_force = TimeInForce::GTC,
+            .expire_date = no_market_date, .self_match_group = no_self_match_group,
+            .price = Price{18740}, .open_qty = Qty{50}, .executed_qty = Qty{0},
+            .arrival_time = Timestamp{12ns}};
+}
+
+OrderRow ask_row() {
+    return {.id = OrderId{7}, .owner = OwnerId{9}, .time_in_force = TimeInForce::GFD,
+            .expire_date = no_market_date, .self_match_group = SelfMatchGroup{4},
+            .price = Price{18745}, .open_qty = Qty{65}, .executed_qty = Qty{25},
+            .arrival_time = Timestamp{13ns}};
+}
+
+// Copies of bid_row() that each differ in one field; the date three times, once for each part.
+std::vector<std::pair<std::string, OrderRow>> rows_with_one_change() {
+    std::vector<std::pair<std::string, OrderRow>> rows;
+    const auto changed = [&rows](const std::string& name, auto change) {
+        OrderRow row = bid_row();
+        change(row);
+        rows.emplace_back(name, row);
+    };
+    changed("id", [](OrderRow& r) { r.id = OrderId{6}; });
+    changed("owner", [](OrderRow& r) { r.owner = OwnerId{9}; });
+    changed("time_in_force", [](OrderRow& r) { r.time_in_force = TimeInForce::GTC; });
+    changed("year", [](OrderRow& r) { r.expire_date = std::chrono::year{2027} / 12 / 31; });
+    changed("month", [](OrderRow& r) { r.expire_date = std::chrono::year{2026} / 10 / 31; });
+    changed("day", [](OrderRow& r) { r.expire_date = std::chrono::year{2026} / 12 / 30; });
+    changed("self_match_group", [](OrderRow& r) { r.self_match_group = SelfMatchGroup{2}; });
+    changed("price", [](OrderRow& r) { r.price = Price{18743}; });
+    changed("open_qty", [](OrderRow& r) { r.open_qty = Qty{71}; });
+    changed("executed_qty", [](OrderRow& r) { r.executed_qty = Qty{31}; });
+    changed("arrival_time", [](OrderRow& r) { r.arrival_time = Timestamp{12ns}; });
+    return rows;
+}
+
+}  // namespace
+
+// ---------- Known hashes ----------
+
+// Nothing rests, but the markers and the two zero counts still go in.
+TEST(StateHashTest, AnEmptyBookGivesTheKnownHash) {
+    EXPECT_EQ(state_hash(BookSnapshot{}), 0xa5258921d0bee5a6ULL);
+}
+
+TEST(StateHashTest, ABookWithBothSidesGivesTheKnownHash) {
+    const BookSnapshot snapshot{.bids = {bid_row(), second_bid_row()}, .asks = {ask_row()}};
+
+    EXPECT_EQ(state_hash(snapshot), 0x29e72a002ee45565ULL);
+}
+
+// ---------- What must change the hash ----------
+
+TEST(StateHashTest, EveryFieldOfABidCounts) {
+    const auto original = state_hash({.bids = {bid_row()}, .asks = {}});
+    for (const auto& [name, row] : rows_with_one_change()) {
+        EXPECT_NE(state_hash({.bids = {row}, .asks = {}}), original) << "changed: " << name;
+    }
+}
+
+TEST(StateHashTest, EveryFieldOfAnAskCounts) {
+    const auto original = state_hash({.bids = {}, .asks = {bid_row()}});
+    for (const auto& [name, row] : rows_with_one_change()) {
+        EXPECT_NE(state_hash({.bids = {}, .asks = {row}}), original) << "changed: " << name;
+    }
+}
+
+// The side is not in the row, only in which list the row is in.
+TEST(StateHashTest, TheSameRowAsABidAndAsAnAskDiffers) {
+    EXPECT_NE(state_hash({.bids = {bid_row()}, .asks = {}}),
+              state_hash({.bids = {}, .asks = {bid_row()}}));
+}
+
+// The same two rows in the same order; only the point where the bids end has moved.
+TEST(StateHashTest, WhereTheBidsEndCounts) {
+    EXPECT_NE(state_hash({.bids = {bid_row(), second_bid_row()}, .asks = {}}),
+              state_hash({.bids = {bid_row()}, .asks = {second_bid_row()}}));
+}
+
+// The same orders in another queue order are another book.
+TEST(StateHashTest, TheOrderOfTheRowsCounts) {
+    EXPECT_NE(state_hash({.bids = {bid_row(), second_bid_row()}, .asks = {}}),
+              state_hash({.bids = {second_bid_row(), bid_row()}, .asks = {}}));
+}

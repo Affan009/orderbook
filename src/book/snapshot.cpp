@@ -1,0 +1,40 @@
+#include "orderbook/book/snapshot.hpp"
+#include "orderbook/core/fnv1a.hpp"
+
+namespace orderbook::book {
+
+namespace {
+
+// Adds one side: its marker, how many rows follow, then every field of every row. The marker
+// and the count keep a bid from hashing like the same order as an ask.
+void hash_list(core::Fnv1a& hasher, std::uint64_t marker, const std::vector<OrderRow>& rows) {
+    hasher.add(marker);
+    hasher.add(rows.size());
+    for (const auto& [id, owner, time_in_force, expire_date, self_match_group,
+                  price, open_qty, executed_qty, arrival_time] : rows) {
+        hasher.add(static_cast<std::uint64_t>(id.value()));
+        hasher.add(static_cast<std::uint64_t>(owner.value()));
+        hasher.add(static_cast<std::uint64_t>(time_in_force));
+
+        hasher.add(static_cast<std::uint64_t>(static_cast<int>(expire_date.year())));
+        hasher.add(static_cast<std::uint64_t>(static_cast<unsigned>(expire_date.month())));
+        hasher.add(static_cast<std::uint64_t>(static_cast<unsigned>(expire_date.day())));
+
+        hasher.add(static_cast<std::uint64_t>(self_match_group));
+        hasher.add(static_cast<std::uint64_t>(price.value()));
+        hasher.add(static_cast<std::uint64_t>(open_qty.value()));
+        hasher.add(static_cast<std::uint64_t>(executed_qty.value()));
+        hasher.add(static_cast<std::uint64_t>(arrival_time.time_since_epoch().count()));
+    }
+}
+
+} // namespace
+
+std::uint64_t state_hash(const BookSnapshot& snapshot) {
+    core::Fnv1a hasher;
+    hash_list(hasher, 1, snapshot.bids);
+    hash_list(hasher, 2, snapshot.asks);
+    return hasher.value();
+}
+
+} // namespace orderbook::book

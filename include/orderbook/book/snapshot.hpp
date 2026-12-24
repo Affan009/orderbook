@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include "orderbook/book/order.hpp"
@@ -31,5 +32,10 @@ struct BookSnapshot {
 
     bool operator==(const BookSnapshot&) const = default;
 };
+
+// One number for everything in the snapshot: equal snapshots always give equal hashes, and
+// different ones almost surely give different hashes. It reads every row, so use it at
+// checkpoints, not after every event.
+std::uint64_t state_hash(const BookSnapshot& snapshot);
 
 } // namespace orderbook::book

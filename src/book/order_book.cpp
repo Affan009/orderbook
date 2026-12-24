@@ -13,6 +13,7 @@
 namespace orderbook::book {
 
 namespace {
+
 // Shared by every book built without a listener; it has no state, so sharing is safe.
 NullListener null_listener;
 
@@ -25,6 +26,7 @@ OrderRow to_row(const Order& order) {
                     .executed_qty = order.executed_qty,
                     .arrival_time = order.arrival_time};
 }
+
 } // namespace
 
 OrderBook::OrderBook() : listener_{&null_listener} {}

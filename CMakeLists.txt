@@ -33,6 +33,7 @@ target_include_directories(orderbook_core INTERFACE include)
 add_library(orderbook_book
     src/book/order_book.cpp
     src/book/pro_rata.cpp
+    src/book/snapshot.cpp
 )
 add_library(orderbook::book ALIAS orderbook_book)
 target_include_directories(orderbook_book PUBLIC include)
@@ -81,6 +82,7 @@ add_executable(orderbook_book_tests
     tests/book/clear_test.cpp
     tests/book/levels_test.cpp
     tests/book/snapshot_test.cpp
+    tests/book/state_hash_test.cpp
     tests/book/execute_test.cpp
     tests/book/modify_test.cpp
     tests/book/in_flight_test.cpp
