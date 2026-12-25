@@ -102,6 +102,7 @@ best bid 10000
 * `docs/design/book.md`: storage, operations, owners, a feed's reset, the end of the trading day, queries and level views, invariant checker.
 * `docs/design/events.md`: events and the listener.
 * `docs/design/matching.md`: matching rules, order types (limit, market, a protection limit for market orders), time in force (GTC, GFD, GTD, IOC, FOK), self-match prevention, the matching loop, pro-rata, a trader's modify, executions reported by a feed, crossed books.
+* `docs/design/snapshot.md`: a copy of the book, and hashes to compare two books or two runs.
 
 ## Contributing
 

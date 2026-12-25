@@ -26,6 +26,7 @@
 | `find_order(id)` | #2 → 200 @ 18742 | returns a copy of the resting order, or nothing if the id doesn't correspond to an order. |
 | `queue_ahead(id)` | #2 → 100 | returns the total quantity ahead of the order in the queue at its price, or nothing if the id doesn't correspond to an order. |
 | `expire_orders(next_trading_date)` | closing Monday 14 → Tuesday 15 | the end of the trading day: removes every resting GFD order and every GTD order dated before `next_trading_date`, and returns how many it removed (see "The end of the trading day"). |
+| `snapshot()` | → bids #1, #2; asks #3 | returns a copy of every resting order, best price first and oldest first at each price, to compare two books (see `snapshot.md`). |
 
 ## The order struct
 

@@ -58,6 +58,7 @@
 * `OrderBookListener` has nine virtual functions (one per event) with empty default bodies, so a listener overrides only the events it needs.
 * The book takes its listener in the constructor and keeps a pointer that is never null: `OrderBook()` uses a shared, stateless `NullListener`, so the book never checks for a missing listener.
 * Each book has exactly one listener, for its whole life. Fan-out to several consumers is the listener's job (or happens after a queue, on another thread), not the book's.
+* The library has one ready-made listener besides `NullListener`: `EventHasher`, which rolls every event into one number (see `snapshot.md`).
 * Calls go through a virtual function, which costs one indirect call per event. `final` on a concrete listener only helps code that holds that concrete type; the book holds an `OrderBookListener*`, so its calls stay virtual.
 
 ## How the book sends events
