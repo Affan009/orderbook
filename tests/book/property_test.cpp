@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
+#include "event_mirror.hpp"
 #include "orderbook/book/order_book.hpp"
 #include "random_run.hpp"
 
@@ -150,5 +151,18 @@ RC_GTEST_PROP(BookProperties, OnlyTheFinalEventOfACallIsLast, ()) {
             const bool is_final = (i + 1 == run.events().size());
             RC_ASSERT(last == is_final);
         }
+    }
+}
+
+// Whoever hears only the events knows exactly what is in the book, down to the place in line.
+RC_GTEST_PROP(BookProperties, AListenerCanRebuildTheBook, ()) {
+    const auto actions = *any_actions();
+    RandomRun run{*any_venue()};
+    test_utils::EventMirror mirror;
+    std::size_t read = 0;
+    for (const Action& action : actions) {
+        run.perform(action);
+        for (; read < run.events().size(); ++read) mirror.read(run.events()[read]);
+        RC_ASSERT(mirror.matches(run.book().snapshot()));
     }
 }

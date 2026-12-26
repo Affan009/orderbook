@@ -102,6 +102,7 @@ target_compile_options(orderbook_book_tests PRIVATE -Wall -Wextra -Wpedantic)
 find_package(rapidcheck REQUIRED)
 add_executable(orderbook_property_tests
     tests/book/property_test.cpp
+    tests/book/feed_property_test.cpp
 )
 target_link_libraries(orderbook_property_tests PRIVATE
     orderbook::book rapidcheck rapidcheck_gtest GTest::gmock GTest::gtest_main

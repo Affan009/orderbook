@@ -1,0 +1,296 @@
+#pragma once
+
+// The machinery of the feed's random tests: messages RapidCheck makes up, and FeedRun, which gives
+// them to a book and to a second, very simple book, so the two can be compared.
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <optional>
+#include <ostream>
+#include <vector>
+
+#include <rapidcheck.h>
+
+#include "orderbook/book/order_book.hpp"
+#include "test_utils.hpp"
+
+namespace feed_run {
+
+using namespace orderbook::book;
+using namespace orderbook::core;
+
+// One message of a feed. `pick` chooses one of the resting orders when its turn comes. Some
+// messages are wrong on purpose: an id the book does not know, an id it already has, no quantity.
+struct Message {
+    enum class Kind { Add, Cancel, Modify, Reduce, Replace, Execute, Clear };
+    Kind kind;
+    Side side;
+    int price;
+    bool keep_price;
+    int qty;
+    std::size_t pick;
+    bool wrong_id;
+    bool printable;
+};
+
+inline std::ostream& operator<<(std::ostream& os, const Message& message) {
+    const auto resting = [&]() -> std::ostream& {
+        return message.wrong_id ? os << " unknown id" : os << " resting #" << message.pick;
+    };
+    const auto new_terms = [&]() -> std::ostream& {
+        os << " to " << message.qty << " @ ";
+        return message.keep_price ? os << "same price" : os << message.price;
+    };
+    switch (message.kind) {
+        case Message::Kind::Add:
+            os << (message.side == Side::Buy ? "add buy " : "add sell ") << message.qty << " @ "
+               << message.price;
+            return message.wrong_id ? os << " with a used id" : os;
+        case Message::Kind::Cancel: os << "cancel"; return resting();
+        case Message::Kind::Modify: os << "modify"; resting(); return new_terms();
+        case Message::Kind::Reduce: os << "reduce"; return resting() << " by " << message.qty;
+        case Message::Kind::Replace: os << "replace"; resting(); return new_terms();
+        case Message::Kind::Execute:
+            os << "execute";
+            return resting() << " for " << message.qty
+                             << (message.printable ? "" : ", not printable");
+        case Message::Kind::Clear: return os << "clear";
+    }
+    return os;
+}
+
+inline rc::Gen<std::vector<Message>> any_messages() {
+    return rc::gen::container<std::vector<Message>>(rc::gen::construct<Message>(
+        rc::gen::weightedElement<Message::Kind>({{16, Message::Kind::Add},
+                                                 {4, Message::Kind::Cancel},
+                                                 {6, Message::Kind::Modify},
+                                                 {5, Message::Kind::Reduce},
+                                                 {4, Message::Kind::Replace},
+                                                 {5, Message::Kind::Execute},
+                                                 {1, Message::Kind::Clear}}),
+        rc::gen::element(Side::Buy, Side::Sell),
+        rc::gen::inRange(100, 110),
+        rc::gen::arbitrary<bool>(),
+        rc::gen::inRange(0, 21),
+        rc::gen::inRange<std::size_t>(0, 50),
+        rc::gen::weightedElement<bool>({{9, false}, {1, true}}),
+        rc::gen::arbitrary<bool>()));
+}
+
+// The simple book: one list of orders, nothing cached, nothing indexed.
+class SimpleBook {
+public:
+    struct Resting {
+        Side side;
+        int in_line_since;   // the number of the message that gave it its place in line
+        OrderRow row;
+    };
+
+    Resting* find(OrderId id) {
+        const auto it = std::ranges::find(orders_, id, [](const Resting& r) { return r.row.id; });
+        return it == orders_.end() ? nullptr : &*it;
+    }
+
+    void add(Side side, OrderId id, Price price, Qty qty, Timestamp time, int number) {
+        orders_.push_back({side, number,
+                           OrderRow{.id = id, .owner = no_owner, .time_in_force = TimeInForce::GTC,
+                                    .expire_date = no_market_date,
+                                    .self_match_group = no_self_match_group, .price = price,
+                                    .open_qty = qty, .executed_qty = Qty{0},
+                                    .arrival_time = time}});
+    }
+
+    void remove(OrderId id) {
+        std::erase_if(orders_, [id](const Resting& r) { return r.row.id == id; });
+    }
+
+    void clear() { orders_.clear(); }
+    std::size_t size() const { return orders_.size(); }
+    const OrderRow& at(std::size_t i) const { return orders_[i].row; }
+
+    BookSnapshot snapshot() const {
+        std::vector<Resting> sorted = orders_;
+        std::ranges::sort(sorted, [](const Resting& a, const Resting& b) {
+            if (a.side != b.side) return a.side == Side::Buy;
+            if (a.row.price != b.row.price) {
+                return (a.side == Side::Buy) == (a.row.price > b.row.price);
+            }
+            return a.in_line_since < b.in_line_since;
+        });
+        BookSnapshot snapshot;
+        for (const Resting& r : sorted) {
+            (r.side == Side::Buy ? snapshot.bids : snapshot.asks).push_back(r.row);
+        }
+        return snapshot;
+    }
+
+private:
+    std::vector<Resting> orders_;
+};
+
+// Both books, and everything the feed said to them.
+class FeedRun {
+public:
+    // Gives the message to both books. False if the real one gave a wrong result.
+    bool receive(const Message& message) {
+        ++number_;
+        trade_expected_ = std::nullopt;
+        // A message about an order needs one: with an empty book it names an unknown id.
+        const bool known = !message.wrong_id && expected_.size() > 0;
+        const OrderId id = known ? expected_.at(message.pick % expected_.size()).id
+                                 : OrderId{1'000'000};
+        switch (message.kind) {
+            case Message::Kind::Add: return add(message);
+            case Message::Kind::Cancel: return cancel(id);
+            case Message::Kind::Modify: return modify(id, message);
+            case Message::Kind::Reduce: return reduce(id, Qty{message.qty});
+            case Message::Kind::Replace: return replace(id, message);
+            case Message::Kind::Execute: return execute(id, message);
+            case Message::Kind::Clear: {
+                const std::size_t count = expected_.size();
+                expected_.clear();
+                return book_.apply_clear() == count;
+            }
+        }
+        return false;
+    }
+
+    const OrderBook& book() const { return book_; }
+    BookSnapshot expected() const { return expected_.snapshot(); }
+    const std::vector<BookEvent>& events() const { return recorder_.events; }
+    // The trade the last message should have caused, without its sequence number.
+    const std::optional<Trade>& trade_expected() const { return trade_expected_; }
+
+private:
+    bool add(const Message& message) {
+        const bool used = message.wrong_id && expected_.size() > 0;
+        const OrderId id = used ? expected_.at(message.pick % expected_.size()).id
+                                : OrderId{number_};
+        const Price price{message.price};
+        const Qty qty{message.qty};
+        ApplyAddResult result = ApplyAddResult::Accepted;
+        if (used) result = ApplyAddResult::DuplicateOrderId;
+        if (qty == Qty{0}) result = ApplyAddResult::ZeroQuantity;
+        if (result == ApplyAddResult::Accepted) {
+            expected_.add(message.side, id, price, qty, now(), number_);
+        }
+        const ApplyAddResult actual = book_.apply_add(id, message.side, price, qty, now());
+        // An id that is used and a quantity of zero: either is a right reason to refuse.
+        if (used && qty == Qty{0}) {
+            return actual == ApplyAddResult::DuplicateOrderId ||
+                   actual == ApplyAddResult::ZeroQuantity;
+        }
+        return actual == result;
+    }
+
+    bool cancel(OrderId id) {
+        const bool known = expected_.find(id) != nullptr;
+        expected_.remove(id);
+        return book_.apply_cancel(id) ==
+               (known ? ApplyCancelResult::Cancelled : ApplyCancelResult::UnknownOrderId);
+    }
+
+    bool modify(OrderId id, const Message& message) {
+        SimpleBook::Resting* order = expected_.find(id);
+        const Price price = price_for(order, message);
+        const Qty qty{message.qty};
+        ApplyModifyResult result = ApplyModifyResult::Modified;
+        if (order == nullptr) {
+            result = ApplyModifyResult::UnknownOrderId;
+        } else if (qty == Qty{0}) {
+            result = ApplyModifyResult::ZeroQuantity;
+        } else {
+            // Only the same price with no more quantity keeps its place and its time.
+            if (price != order->row.price || qty > order->row.open_qty) {
+                order->in_line_since = number_;
+                order->row.arrival_time = now();
+            }
+            order->row.price = price;
+            order->row.open_qty = qty;
+        }
+        return book_.apply_modify(id, price, qty, now()) == result;
+    }
+
+    bool reduce(OrderId id, Qty by) {
+        SimpleBook::Resting* order = expected_.find(id);
+        ApplyReduceResult result = ApplyReduceResult::Reduced;
+        if (order == nullptr) {
+            result = ApplyReduceResult::UnknownOrderId;
+        } else if (by == Qty{0}) {
+            result = ApplyReduceResult::ZeroQuantity;
+        } else if (by < order->row.open_qty) {
+            order->row.open_qty -= by;
+        } else {
+            result = by == order->row.open_qty ? ApplyReduceResult::Removed
+                                               : ApplyReduceResult::OverReduced;
+            expected_.remove(id);
+        }
+        return book_.apply_reduce(id, by) == result;
+    }
+
+    bool replace(OrderId id, const Message& message) {
+        const SimpleBook::Resting* order = expected_.find(id);
+        const OrderId new_id{number_};
+        const Price price = price_for(order, message);
+        const Qty qty{message.qty};
+        ApplyReplaceResult result = ApplyReplaceResult::Replaced;
+        if (order == nullptr) {
+            result = ApplyReplaceResult::UnknownOrderId;
+        } else if (qty == Qty{0}) {
+            result = ApplyReplaceResult::ZeroQuantity;
+        } else {
+            const Side side = order->side;
+            expected_.remove(id);
+            expected_.add(side, new_id, price, qty, now(), number_);
+        }
+        return book_.apply_replace(id, new_id, price, qty, now()) == result;
+    }
+
+    bool execute(OrderId id, const Message& message) {
+        SimpleBook::Resting* order = expected_.find(id);
+        const Qty fill{message.qty};
+        // A feed may name another price than the order's own, for example an auction's.
+        const std::optional<Price> price =
+            message.keep_price ? std::nullopt : std::optional{Price{message.price}};
+        ApplyExecuteResult result = ApplyExecuteResult::PartiallyFilled;
+        if (order == nullptr) {
+            result = ApplyExecuteResult::UnknownOrderId;
+        } else if (fill == Qty{0}) {
+            result = ApplyExecuteResult::ZeroQuantity;
+        } else {
+            const Qty filled = std::min(fill, order->row.open_qty);
+            if (message.printable) {
+                trade_expected_ =
+                    Trade{.seq = SeqNum{0}, .trade_id = TradeId{number_}, .maker_id = id,
+                          .taker_id = no_order_id, .price = price.value_or(order->row.price),
+                          .qty = filled,
+                          .aggressor = order->side == Side::Buy ? Side::Sell : Side::Buy,
+                          .last = false};
+            }
+            if (fill < order->row.open_qty) {
+                order->row.open_qty -= fill;
+                order->row.executed_qty += fill;
+            } else {
+                result = fill == order->row.open_qty ? ApplyExecuteResult::Filled
+                                                     : ApplyExecuteResult::Overfilled;
+                expected_.remove(id);
+            }
+        }
+        return book_.apply_execute(id, fill, TradeId{number_}, price, message.printable) == result;
+    }
+
+    static Price price_for(const SimpleBook::Resting* order, const Message& message) {
+        return message.keep_price && order != nullptr ? order->row.price : Price{message.price};
+    }
+
+    Timestamp now() const { return Timestamp{std::chrono::seconds{number_}}; }
+
+    test_utils::RecordingListener recorder_;
+    OrderBook book_{recorder_};
+    SimpleBook expected_;
+    std::optional<Trade> trade_expected_;
+    int number_{0};   // the message's place in the list: a new order's id, and the time
+};
+
+} // namespace feed_run
