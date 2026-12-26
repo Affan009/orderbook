@@ -37,7 +37,26 @@ struct Action {
     bool keep_price;    // a modify that leaves the price as it is
     int qty;
     std::size_t pick;
+    // A modify or cancel always comes from the firm that owns the order, in the order's own group.
+    int firm;
+    int group;
+    std::optional<SelfMatchMode> self_match;
 };
+
+std::ostream& print_self_match(std::ostream& os, const Action& action) {
+    if (action.kind == Action::Kind::Submit) {
+        os << ", firm " << action.firm;
+        if (action.group != 0) os << " group " << action.group;
+    }
+    if (!action.self_match.has_value()) return os;
+    switch (*action.self_match) {
+        case SelfMatchMode::CancelNewest: return os << ", CancelNewest";
+        case SelfMatchMode::CancelOldest: return os << ", CancelOldest";
+        case SelfMatchMode::CancelBoth: return os << ", CancelBoth";
+        case SelfMatchMode::Decrement: return os << ", Decrement";
+    }
+    return os;
+}
 
 // How RapidCheck prints an action when a rule breaks.
 std::ostream& operator<<(std::ostream& os, const Action& action) {
@@ -47,17 +66,22 @@ std::ostream& operator<<(std::ostream& os, const Action& action) {
     } else {
         os << (action.side == Side::Buy ? "buy " : "sell ") << action.qty;
     }
-    if (action.style == Style::Market) return os << " at market";
-    if (action.kind == Action::Kind::Modify && action.keep_price) return os << " @ same price";
-    os << " @ " << action.price;
+    if (action.style == Style::Market) {
+        os << " at market";
+    } else if (action.kind == Action::Kind::Modify && action.keep_price) {
+        os << " @ same price";
+    } else {
+        os << " @ " << action.price;
+    }
     if (action.kind == Action::Kind::Submit && action.style == Style::Ioc) os << " IOC";
     if (action.kind == Action::Kind::Submit && action.style == Style::Fok) os << " FOK";
-    return os;
+    return print_self_match(os, action);
 }
 
 // Only ten prices, so orders often share a price and wait in a queue; with thousands of prices
 // almost every order would be alone at its own. Half the actions are submits, so the book fills up.
 // Half the modifies keep the price: with a random one, hardly any would keep their place in line.
+// Only two firms, so an order often meets one of its own firm's.
 rc::Gen<Action> any_action() {
     return rc::gen::construct<Action>(
         rc::gen::weightedElement<Action::Kind>({{2, Action::Kind::Submit},
@@ -71,7 +95,15 @@ rc::Gen<Action> any_action() {
         rc::gen::inRange(100, 110),
         rc::gen::arbitrary<bool>(),
         rc::gen::inRange(1, 51),
-        rc::gen::inRange<std::size_t>(0, 50));
+        rc::gen::inRange<std::size_t>(0, 50),
+        rc::gen::inRange(1, 3),
+        rc::gen::weightedElement<int>({{4, 0}, {1, 1}, {1, 2}}),
+        rc::gen::weightedElement<std::optional<SelfMatchMode>>(
+            {{4, std::nullopt},
+             {1, SelfMatchMode::CancelNewest},
+             {1, SelfMatchMode::CancelOldest},
+             {1, SelfMatchMode::CancelBoth},
+             {1, SelfMatchMode::Decrement}}));
 }
 
 rc::Gen<std::vector<Action>> any_actions() {
@@ -86,11 +118,15 @@ struct Account {
     std::optional<Price> price;     // empty for a market order
     bool all_or_nothing{false};     // FOK
     int in_line_since{0};           // the number of the action that gave it its place in line
+    int firm{0};
+    int group{0};                   // 0: no group
+    std::optional<SelfMatchMode> self_match;   // what its last submit or modify asked for
     Qty total{0};                   // what the trader asked for in all
     Qty traded{0};
     Qty cancelled{0};
+    Qty self_match_cut{0};          // taken off by a Decrement, without a trade
 
-    Qty open() const { return total - traded - cancelled; }
+    Qty open() const { return total - traded - cancelled - self_match_cut; }
 };
 
 // May a taker trade at this price?
@@ -104,6 +140,12 @@ bool accepts(const Account& taker, Price price) {
 bool goes_before(const Account& a, const Account& b) {
     if (a.price != b.price) return a.side == Side::Buy ? *a.price > *b.price : *a.price < *b.price;
     return a.in_line_since < b.in_line_since;
+}
+
+// Must these two be kept from trading, if the taker asked for that? Two groups of one firm may
+// trade with each other; an order with no group counts as its firm's own against every group.
+bool is_own_order(const Account& a, const Account& b) {
+    return a.firm == b.firm && (a.group == 0 || b.group == 0 || a.group == b.group);
 }
 
 // One book, everything done to it, and the account of every order.
@@ -136,6 +178,8 @@ public:
     bool traded_in_turn() const { return traded_in_turn_; }
     // Every order that gave up so far had nothing left to trade with (a FOK: not enough).
     bool gave_up_rightly() const { return gave_up_rightly_; }
+    // Every time an order met its own firm's so far, what its self-match mode says happened.
+    bool self_match_rightly() const { return self_match_rightly_; }
 
 private:
     void submit(const Action& action) {
@@ -145,15 +189,20 @@ private:
             is_market ? std::nullopt : std::optional{Price{action.price}};
         accounts_[id] = Account{.side = action.side, .price = price,
                                 .all_or_nothing = (action.style == Style::Fok),
-                                .in_line_since = number_, .total = Qty{action.qty}};
+                                .in_line_since = number_, .firm = action.firm,
+                                .group = action.group, .self_match = action.self_match,
+                                .total = Qty{action.qty}};
+        taker_id_ = id;
 
         TimeInForce time_in_force = TimeInForce::GTC;
         if (action.style == Style::Ioc) time_in_force = TimeInForce::IOC;
         if (action.style == Style::Fok) time_in_force = TimeInForce::FOK;
-        (void)book_.submit_order({.id = id, .owner = test_utils::test_owner, .side = action.side,
+        (void)book_.submit_order({.id = id, .owner = OwnerId{action.firm}, .side = action.side,
                                   .order_type = is_market ? OrderType::Market : OrderType::Limit,
                                   .price = price, .total_qty = Qty{action.qty},
-                                  .arrival_time = now(), .time_in_force = time_in_force});
+                                  .arrival_time = now(), .time_in_force = time_in_force,
+                                  .self_match = action.self_match,
+                                  .self_match_group = SelfMatchGroup(action.group)});
     }
 
     void modify(const OrderRow& order, const Action& action) {
@@ -164,15 +213,19 @@ private:
 
         const Qty old_open = account.open();
         // A trader cannot take back what already traded, so the total never goes below it.
+        // A new total also ends what a Decrement took off: only what traded counts against it.
         account.total = std::max(Qty{action.qty}, account.traded);
+        account.self_match_cut = Qty{0};
         // Only the same price with no more quantity keeps its place in line.
         if (price != account.price || account.open() > old_open) account.in_line_since = number_;
         account.price = price;
+        account.self_match = action.self_match;
+        taker_id_ = order.id;
 
         (void)book_.modify_order({.id = order.id, .owner = order.owner,
                                   .order_type = is_market ? OrderType::Market : OrderType::Limit,
                                   .price = price, .total_qty = Qty{action.qty},
-                                  .arrival_time = now()});
+                                  .arrival_time = now(), .self_match = action.self_match});
     }
 
     void cancel(const OrderRow& order) {
@@ -185,47 +238,126 @@ private:
             const BookEvent& event = recorder_.events[events_read_];
             if (const auto* trade = std::get_if<Trade>(&event)) {
                 if (!is_in_turn(*trade)) traded_in_turn_ = false;
+                const Account& taker = accounts_[trade->taker_id];
+                if (taker.self_match.has_value() &&
+                    is_own_order(taker, accounts_[trade->maker_id])) {
+                    self_match_rightly_ = false;
+                }
                 // One trade uses up quantity of both orders.
                 accounts_[trade->maker_id].traded += trade->qty;
                 accounts_[trade->taker_id].traded += trade->qty;
-            } else if (const auto* removed = std::get_if<OrderRemoved>(&event);
-                       removed != nullptr && removed->reason == RemoveReason::Cancelled) {
-                accounts_[removed->id].cancelled += removed->open_qty;
-            } else if (const auto* ended = std::get_if<OrderEnded>(&event)) {
-                Account& account = accounts_[ended->id];
-                if (ended->unfilled_qty > Qty{0} && !must_give_up(account)) {
-                    gave_up_rightly_ = false;
+            } else if (const auto* removed = std::get_if<OrderRemoved>(&event)) {
+                if (removed->reason == RemoveReason::Cancelled) {
+                    accounts_[removed->id].cancelled += removed->open_qty;
+                } else if (removed->reason == RemoveReason::SelfMatch) {
+                    read_self_match(removed->id, removed->open_qty);
                 }
-                account.cancelled += ended->unfilled_qty;
+            } else if (const auto* reduced = std::get_if<OrderReduced>(&event);
+                       reduced != nullptr && reduced->reason == ReduceReason::SelfMatch) {
+                read_self_match(reduced->id, reduced->by);
+            } else if (const auto* ended = std::get_if<OrderEnded>(&event)) {
+                read_ended(*ended);
             }
         }
+    }
+
+    // The book took `qty` off a resting order because the taker met its own firm's.
+    void read_self_match(OrderId id, Qty qty) {
+        Account& maker = accounts_[id];
+        Account& taker = accounts_[taker_id_];
+        const bool all_of_it = (qty == maker.open());
+        const bool mode_does_this =
+            taker.self_match == SelfMatchMode::Decrement
+                ? qty == std::min(maker.open(), taker.open())
+                : all_of_it && (taker.self_match == SelfMatchMode::CancelOldest ||
+                                taker.self_match == SelfMatchMode::CancelBoth);
+        if (first_for(taker) != &maker || !is_own_order(taker, maker) || !mode_does_this) {
+            self_match_rightly_ = false;
+        }
+        if (taker.self_match == SelfMatchMode::Decrement) {
+            maker.self_match_cut += qty;
+            taker.self_match_cut += qty;
+        } else {
+            maker.cancelled += qty;
+        }
+        self_match_event_ = events_read_;
+    }
+
+    void read_ended(const OrderEnded& ended) {
+        Account& taker = accounts_[ended.id];
+        const bool stopped_by_self_match = (ended.reason == EndReason::SelfMatch);
+        // A FOK that cannot trade in full gives up before it meets any order.
+        if (ended.reason != EndReason::InsufficientQty &&
+            stopped_by_self_match != must_stop_for_self_match(taker)) {
+            self_match_rightly_ = false;
+        }
+        if (!stopped_by_self_match && ended.unfilled_qty > Qty{0} && !must_give_up(taker)) {
+            gave_up_rightly_ = false;
+        }
+        taker.cancelled += ended.unfilled_qty;
+    }
+
+    // CancelNewest stops the taker in front of its own firm's order; CancelBoth right after that
+    // order was cancelled; Decrement when the last cut used the taker up.
+    bool must_stop_for_self_match(const Account& taker) const {
+        const bool just_met_one = events_read_ > 0 && self_match_event_ == events_read_ - 1;
+        if (taker.self_match == SelfMatchMode::CancelNewest) {
+            const Account* first = first_for(taker);
+            return taker.open() > Qty{0} && first != nullptr && is_own_order(taker, *first);
+        }
+        if (taker.self_match == SelfMatchMode::CancelBoth) return just_met_one;
+        if (taker.self_match == SelfMatchMode::Decrement) {
+            return just_met_one && taker.open() == Qty{0};
+        }
+        return false;
+    }
+
+    // The resting orders a taker may trade with, the first in line first.
+    std::vector<const Account*> line_for(const Account& taker) const {
+        std::vector<const Account*> line;
+        for (const auto& [id, other] : accounts_) {
+            if (other.side != taker.side && other.open() > Qty{0} && accepts(taker, *other.price)) {
+                line.push_back(&other);
+            }
+        }
+        std::ranges::sort(line, [](const Account* a, const Account* b) {
+            return goes_before(*a, *b);
+        });
+        return line;
+    }
+
+    const Account* first_for(const Account& taker) const {
+        const std::vector<const Account*> line = line_for(taker);
+        return line.empty() ? nullptr : line.front();
     }
 
     // Looks at the orders as they were just before the trade.
     bool is_in_turn(const Trade& trade) const {
         const Account& maker = accounts_.at(trade.maker_id);
-        if (trade.price != maker.price || !accepts(accounts_.at(trade.taker_id), trade.price)) {
-            return false;
-        }
-        for (const auto& [id, other] : accounts_) {
-            if (other.side == maker.side && other.open() > Qty{0} && goes_before(other, maker)) {
-                return false;
-            }
-        }
-        return true;
+        const Account& taker = accounts_.at(trade.taker_id);
+        return first_for(taker) == &maker && trade.price == maker.price;
     }
 
-    // A FOK gives up when the book holds less than it wants, before trading anything. Any other
-    // order gives up only when nothing is left at a price it accepts.
+    // A FOK gives up before trading anything, when it could not trade in full. Any other order
+    // gives up only when nothing is left at a price it accepts.
     bool must_give_up(const Account& taker) const {
+        if (taker.all_or_nothing) return taker.traded == Qty{0} && !could_fill(taker);
+        return line_for(taker).empty();
+    }
+
+    // CancelOldest clears the taker's own firm's orders out of the way; every other mode would stop
+    // or shrink the taker there, so it could not trade in full.
+    bool could_fill(const Account& taker) const {
         Qty available{0};
-        for (const auto& [id, other] : accounts_) {
-            if (other.side != taker.side && other.open() > Qty{0} && accepts(taker, *other.price)) {
-                available += other.open();
+        for (const Account* maker : line_for(taker)) {
+            if (available >= taker.total) return true;
+            if (taker.self_match.has_value() && is_own_order(taker, *maker)) {
+                if (taker.self_match != SelfMatchMode::CancelOldest) return false;
+                continue;
             }
+            available += maker->open();
         }
-        if (taker.all_or_nothing) return taker.traded == Qty{0} && available < taker.total;
-        return available == Qty{0};
+        return available >= taker.total;
     }
 
     std::vector<OrderRow> all_resting() const {
@@ -242,6 +374,9 @@ private:
     std::size_t events_read_{0};
     bool traded_in_turn_{true};
     bool gave_up_rightly_{true};
+    bool self_match_rightly_{true};
+    OrderId taker_id_{no_order_id};   // the order last submitted or modified
+    std::optional<std::size_t> self_match_event_;   // the last self-match cut's place in the events
     int number_{0};   // the action's place in the list: a new order's id, and the time
 };
 
@@ -257,8 +392,8 @@ RC_GTEST_PROP(BookProperties, TheBookStaysSoundAfterEveryAction, ()) {
     }
 }
 
-// Quantity never appears or disappears: all of an order's total was traded, was cancelled, or still
-// rests in the book.
+// Quantity never appears or disappears: all of an order's total was traded, was cancelled, was
+// taken off by a self-match Decrement, or still rests in the book.
 RC_GTEST_PROP(BookProperties, EveryOrdersQuantityIsAccountedFor, ()) {
     const auto actions = *any_actions();
     RandomRun run;
@@ -267,7 +402,8 @@ RC_GTEST_PROP(BookProperties, EveryOrdersQuantityIsAccountedFor, ()) {
         for (const auto& [id, account] : run.accounts()) {
             const std::optional<Order> order = run.book().find_order(id);
             const Qty resting = order.has_value() ? order->open_qty : Qty{0};
-            RC_ASSERT(account.total == account.traded + account.cancelled + resting);
+            RC_ASSERT(account.total == account.traded + account.cancelled +
+                                       account.self_match_cut + resting);
         }
     }
 }
@@ -290,6 +426,17 @@ RC_GTEST_PROP(BookProperties, AnOrderGivesUpOnlyWhenItMust, ()) {
     for (const Action& action : actions) {
         run.perform(action);
         RC_ASSERT(run.gave_up_rightly());
+    }
+}
+
+// An order that asked not to trade with its own firm never does, and what happens instead is what
+// its mode says.
+RC_GTEST_PROP(BookProperties, SelfMatchPreventionDoesWhatWasAsked, ()) {
+    const auto actions = *any_actions();
+    RandomRun run;
+    for (const Action& action : actions) {
+        run.perform(action);
+        RC_ASSERT(run.self_match_rightly());
     }
 }
 
