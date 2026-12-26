@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <ostream>
+#include <span>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -586,5 +587,116 @@ private:
     int number_{0};   // the action's place in the list: a new order's id, and the time
     int today_{0};
 };
+
+// Reads the events of one call from the first to the last, and says whether they tell what happened
+// in the right order.
+class EventStory {
+public:
+    explicit EventStory(std::span<const BookEvent> events) : events_{events} {}
+
+    // Accepted; then what happened to each resting order it met; then it rests or ends.
+    bool is_submit() {
+        const auto* accepted = next<OrderAccepted>();
+        return accepted != nullptr && meets_resting_orders() && rests_or_ends(accepted->id);
+    }
+
+    // Modified; then nothing if nothing changed, or a smaller size in its place, or the order
+    // leaves. If it wants more than already traded, it comes back like a new order.
+    bool is_modify() {
+        const auto* modified = next<OrderModified>();
+        if (modified == nullptr) return false;
+        if (at_end()) return true;
+        if (const auto* reduced = next<OrderReduced>()) {
+            return reduced->id == modified->id && reduced->reason == ReduceReason::Modified &&
+                   at_end();
+        }
+        const auto* removed = next<OrderRemoved>();
+        if (removed == nullptr || removed->id != modified->id ||
+            removed->reason != RemoveReason::Modified) {
+            return false;
+        }
+        if (modified->open_qty == Qty{0}) return at_end();
+        return meets_resting_orders() && rests_or_ends(modified->id);
+    }
+
+    bool is_cancel() {
+        const auto* removed = next<OrderRemoved>();
+        return removed != nullptr && removed->reason == RemoveReason::Cancelled && at_end();
+    }
+
+    bool is_end_of_day() {
+        while (!at_end()) {
+            const auto* removed = next<OrderRemoved>();
+            if (removed == nullptr || removed->reason != RemoveReason::Expired) return false;
+        }
+        return true;
+    }
+
+    bool is_clear() { return next<BookCleared>() != nullptr && at_end(); }
+    bool is_refusal() { return next<OrderRejected>() != nullptr && at_end(); }
+
+private:
+    bool at_end() const { return events_.empty(); }
+
+    // The next event if it is a T, and steps past it; nullptr, without a step, if it is not.
+    template <typename T>
+    const T* next() {
+        if (events_.empty()) return nullptr;
+        const T* event = std::get_if<T>(&events_.front());
+        if (event != nullptr) events_ = events_.subspan(1);
+        return event;
+    }
+
+    // Any number of meetings. A trade is followed at once by what it did to the resting order; a
+    // self-match has no trade.
+    bool meets_resting_orders() {
+        while (true) {
+            if (const auto* trade = next<Trade>()) {
+                if (const auto* reduced = next<OrderReduced>()) {
+                    if (reduced->id != trade->maker_id || reduced->by != trade->qty ||
+                        reduced->reason != ReduceReason::Filled) {
+                        return false;
+                    }
+                } else if (const auto* removed = next<OrderRemoved>()) {
+                    if (removed->id != trade->maker_id || removed->open_qty != trade->qty ||
+                        removed->reason != RemoveReason::Filled) {
+                        return false;
+                    }
+                } else {
+                    return false;
+                }
+            } else if (const auto* reduced = next<OrderReduced>()) {
+                if (reduced->reason != ReduceReason::SelfMatch) return false;
+            } else if (const auto* removed = next<OrderRemoved>()) {
+                if (removed->reason != RemoveReason::SelfMatch) return false;
+            } else {
+                return true;
+            }
+        }
+    }
+
+    bool rests_or_ends(OrderId id) {
+        if (const auto* added = next<OrderAdded>()) return added->id == id && at_end();
+        const auto* ended = next<OrderEnded>();
+        return ended != nullptr && ended->id == id && at_end();
+    }
+
+    std::span<const BookEvent> events_;
+};
+
+// An action that needs a resting order does nothing, and sends nothing, while the book is empty.
+inline bool tells_the_story(const Action& action, std::span<const BookEvent> events) {
+    if (events.empty()) return action.kind != Action::Kind::Submit;
+    EventStory story{events};
+    switch (action.kind) {
+        case Action::Kind::Submit: return story.is_submit();
+        case Action::Kind::Modify: return story.is_modify();
+        case Action::Kind::Cancel: return story.is_cancel();
+        case Action::Kind::EndOfDay: return story.is_end_of_day();
+        case Action::Kind::Clear: return story.is_clear();
+        case Action::Kind::Mistake: return story.is_refusal();
+    }
+    return false;
+}
 
 } // namespace random_run

@@ -2,7 +2,9 @@
 // always hold is checked. When a list breaks a rule, RapidCheck removes and simplifies actions for
 // as long as the rule still breaks, and prints the short list that is left.
 
+#include <cstddef>
 #include <optional>
+#include <span>
 #include <variant>
 
 #include <gtest/gtest.h>
@@ -119,5 +121,32 @@ RC_GTEST_PROP(BookProperties, EveryEventHasTheNextNumber, ()) {
         const SeqNum seq = std::visit([](const auto& e) { return e.seq; }, event);
         RC_ASSERT(seq == SeqNum{expected});
         expected++;
+    }
+}
+
+// The events of one call tell what happened in the order it happened: accepted first, each trade
+// before what it did to the resting order, and resting or ending last.
+RC_GTEST_PROP(BookProperties, TheEventsOfOneCallTellTheStoryInOrder, ()) {
+    const auto actions = *any_actions();
+    RandomRun run;
+    for (const Action& action : actions) {
+        const std::size_t before = run.events().size();
+        run.perform(action);
+        RC_ASSERT(tells_the_story(action, std::span{run.events()}.subspan(before)));
+    }
+}
+
+// Only the final event of a call says so, so a listener knows when the book is settled again.
+RC_GTEST_PROP(BookProperties, OnlyTheFinalEventOfACallIsLast, ()) {
+    const auto actions = *any_actions();
+    RandomRun run;
+    for (const Action& action : actions) {
+        const std::size_t before = run.events().size();
+        run.perform(action);
+        for (std::size_t i = before; i < run.events().size(); ++i) {
+            const bool last = std::visit([](const auto& e) { return e.last; }, run.events()[i]);
+            const bool is_final = (i + 1 == run.events().size());
+            RC_ASSERT(last == is_final);
+        }
     }
 }
