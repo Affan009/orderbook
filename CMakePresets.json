@@ -30,8 +30,14 @@
     { "name": "release-sanitized", "configurePreset": "release-sanitized" }
   ],
   "testPresets": [
-    { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } },
-    { "name": "asan", "configurePreset": "asan", "output": { "outputOnFailure": true } },
-    { "name": "release-sanitized", "configurePreset": "release-sanitized", "output": { "outputOnFailure": true } }
+    {
+      "name": "base",
+      "hidden": true,
+      "output": { "outputOnFailure": true },
+      "execution": { "jobs": 4 }
+    },
+    { "name": "release", "inherits": "base", "configurePreset": "release" },
+    { "name": "asan", "inherits": "base", "configurePreset": "asan" },
+    { "name": "release-sanitized", "inherits": "base", "configurePreset": "release-sanitized" }
   ]
 }

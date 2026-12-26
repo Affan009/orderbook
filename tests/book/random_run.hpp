@@ -159,16 +159,35 @@ inline rc::Gen<Action> any_action() {
                      [](int number) { return static_cast<Mistake>(number); }));
 }
 
-inline rc::Gen<std::vector<Action>> any_actions() {
-    return rc::gen::container<std::vector<Action>>(any_action());
+// For a book that fills up: seven times in eight, a buy is priced below every sell, and the end of
+// a day or a clear is rare. Twenty prices, so there are many levels too.
+inline rc::Gen<Action> filling_action() {
+    return rc::gen::apply(
+        [](Action action, int price, int may_cross, int keep_the_book) {
+            if (may_cross != 0) price = price / 2 + (action.side == Side::Buy ? 0 : 10);
+            action.price = 100 + price;
+            const bool empties_the_book =
+                action.kind == Action::Kind::EndOfDay || action.kind == Action::Kind::Clear;
+            if (empties_the_book && keep_the_book != 0) action.kind = Action::Kind::Submit;
+            return action;
+        },
+        any_action(), rc::gen::inRange(0, 20), rc::gen::inRange(0, 8), rc::gen::inRange(0, 10));
 }
 
-// Added to every price of a list of actions, which are 100 to 109: usually nothing; or it moves
+// Three lists in four are short, up to a hundred actions, and their books stay almost empty. The
+// others have up to eight hundred, for long queues and orders that trade many times in one call.
+inline rc::Gen<std::vector<Action>> any_actions() {
+    return rc::gen::weightedOneOf<std::vector<Action>>(
+        {{3, rc::gen::container<std::vector<Action>>(any_action())},
+         {1, rc::gen::scale(8, rc::gen::container<std::vector<Action>>(filling_action()))}});
+}
+
+// Added to every price of a list of actions, which are 100 to 119: usually nothing; or it moves
 // them around zero, or up or down to the last price there is.
 enum class PriceShift : std::int64_t {
     None = 0,
     AroundZero = -105,
-    ToHighest = std::numeric_limits<std::int64_t>::max() - 109,
+    ToHighest = std::numeric_limits<std::int64_t>::max() - 119,
     ToLowest = std::numeric_limits<std::int64_t>::min()   // price() leaves out the 100
 };
 
@@ -179,7 +198,7 @@ struct Venue {
     std::optional<std::int64_t> protection_band;   // the largest one reaches past the last price
     std::optional<SelfMatchMode> self_match_default;
     PriceShift shift;
-    // Every quantity is multiplied by this. The large one leaves room to add up a hundred orders.
+    // Every quantity is multiplied by this. The large one leaves room to add up a thousand orders.
     std::int64_t lot;
 
     Price price(int in_list) const {
@@ -204,7 +223,7 @@ inline std::ostream& operator<<(std::ostream& os, const Venue& venue) {
         os << ", default" << name_of(*venue.self_match_default);
     }
     if (venue.shift == PriceShift::AroundZero) os << ", prices around zero (100 is -5)";
-    if (venue.shift == PriceShift::ToHighest) os << ", highest prices (109 is the last)";
+    if (venue.shift == PriceShift::ToHighest) os << ", highest prices (119 is the last)";
     if (venue.shift == PriceShift::ToLowest) os << ", lowest prices (100 is the last)";
     if (venue.lot != 1) os << ", quantities times " << venue.lot;
     return os;
@@ -230,7 +249,7 @@ inline rc::Gen<Venue> any_venue() {
                                               {1, PriceShift::AroundZero},
                                               {1, PriceShift::ToHighest},
                                               {1, PriceShift::ToLowest}}),
-        rc::gen::weightedElement<std::int64_t>({{3, 1}, {1, 999'999'999'999'989}}));
+        rc::gen::weightedElement<std::int64_t>({{3, 1}, {1, 99'999'999'999'989}}));
 }
 
 // What the test itself knows about one order. Side, price, place in line and total come from the
@@ -307,6 +326,8 @@ public:
     const OrderBook& book() const { return book_; }
     const std::map<OrderId, Account>& accounts() const { return accounts_; }
     const std::vector<BookEvent>& events() const { return recorder_.events; }
+    // How often each result came back; RejectReason can hold the result of any call.
+    const std::map<RejectReason, int>& results() const { return results_; }
 
     // The book as the trader's requests and the trades so far say it must be.
     BookSnapshot expected_book() const {
@@ -371,6 +392,7 @@ private:
              .order_type = order_type, .price = price, .total_qty = venue_.qty(action.qty),
              .arrival_time = now(), .time_in_force = time_in_force, .expire_date = expire_date,
              .self_match = action.self_match, .self_match_group = SelfMatchGroup(action.group)});
+        ++results_[result];
         read_new_events();
         if (result != submit_result(accounts_[id])) returned_what_happened_ = false;
     }
@@ -414,6 +436,7 @@ private:
             {.id = order.id, .owner = order.owner, .order_type = order_type, .price = price,
              .total_qty = venue_.qty(action.qty), .arrival_time = now(),
              .self_match = action.self_match});
+        ++results_[result];
         read_new_events();
         if (result != modify_result(old, wanted, account)) returned_what_happened_ = false;
     }
@@ -435,8 +458,9 @@ private:
     }
 
     void cancel(const OrderRow& order) {
-        RC_ASSERT(book_.cancel_order({.id = order.id, .owner = order.owner}) ==
-                  CancelResult::Cancelled);
+        const CancelResult result = book_.cancel_order({.id = order.id, .owner = order.owner});
+        ++results_[result];
+        RC_ASSERT(result == CancelResult::Cancelled);
     }
 
     std::optional<SelfMatchMode> mode_for(const Action& action) const {
@@ -586,6 +610,7 @@ private:
     template <typename Result>
     void expect_refusal(Result result, Result reason, const BookSnapshot& before,
                         std::size_t events_before) {
+        ++results_[result];
         const auto* rejected = std::get_if<OrderRejected>(&recorder_.events.back());
         const bool one_event = (recorder_.events.size() == events_before + 1);
         if (result != reason || !one_event || rejected == nullptr ||
@@ -905,6 +930,7 @@ private:
     test_utils::RecordingListener recorder_;
     OrderBook book_;
     std::map<OrderId, Account> accounts_;
+    std::map<RejectReason, int> results_;
     std::size_t events_read_{0};
     std::vector<Share> shares_due_;   // pro-rata: what the price being shared still owes
     bool traded_by_the_rule_{true};

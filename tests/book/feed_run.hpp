@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <map>
 #include <optional>
 #include <ostream>
 #include <vector>
@@ -63,14 +64,15 @@ inline std::ostream& operator<<(std::ostream& os, const Message& message) {
     return os;
 }
 
-inline rc::Gen<std::vector<Message>> any_messages() {
-    return rc::gen::container<std::vector<Message>>(rc::gen::construct<Message>(
-        rc::gen::weightedElement<Message::Kind>({{16, Message::Kind::Add},
-                                                 {4, Message::Kind::Cancel},
-                                                 {6, Message::Kind::Modify},
-                                                 {5, Message::Kind::Reduce},
-                                                 {4, Message::Kind::Replace},
-                                                 {5, Message::Kind::Execute},
+// A clear is `others` times rarer than usual.
+inline rc::Gen<Message> any_message(std::size_t others) {
+    return rc::gen::construct<Message>(
+        rc::gen::weightedElement<Message::Kind>({{16 * others, Message::Kind::Add},
+                                                 {4 * others, Message::Kind::Cancel},
+                                                 {6 * others, Message::Kind::Modify},
+                                                 {5 * others, Message::Kind::Reduce},
+                                                 {4 * others, Message::Kind::Replace},
+                                                 {5 * others, Message::Kind::Execute},
                                                  {1, Message::Kind::Clear}}),
         rc::gen::element(Side::Buy, Side::Sell),
         rc::gen::inRange(100, 110),
@@ -79,7 +81,15 @@ inline rc::Gen<std::vector<Message>> any_messages() {
         rc::gen::inRange<std::size_t>(0, 50),
         rc::gen::weightedElement<bool>({{9, false}, {1, true}}),
         rc::gen::weightedElement<bool>({{3, false}, {1, true}}),
-        rc::gen::arbitrary<bool>()));
+        rc::gen::arbitrary<bool>());
+}
+
+// Three lists in four are short, up to a hundred messages. The others have up to eight hundred and
+// are hardly ever cleared, so the book fills up.
+inline rc::Gen<std::vector<Message>> any_messages() {
+    return rc::gen::weightedOneOf<std::vector<Message>>(
+        {{3, rc::gen::container<std::vector<Message>>(any_message(1))},
+         {1, rc::gen::scale(8, rc::gen::container<std::vector<Message>>(any_message(20)))}});
 }
 
 // The simple book: one list of orders, nothing cached, nothing indexed.
@@ -163,10 +173,18 @@ public:
     const OrderBook& book() const { return book_; }
     BookSnapshot expected() const { return expected_.snapshot(); }
     const std::vector<BookEvent>& events() const { return recorder_.events; }
+    // How often each result came back; RejectReason can hold the result of any call.
+    const std::map<RejectReason, int>& results() const { return results_; }
     // The trade the last message should have caused, without its sequence number.
     const std::optional<Trade>& trade_expected() const { return trade_expected_; }
 
 private:
+    template <typename Result>
+    Result counted(Result result) {
+        ++results_[result];
+        return result;
+    }
+
     bool add(const Message& message) {
         const bool used = message.wrong_id && expected_.size() > 0;
         const OrderId id = used ? expected_.at(message.pick % expected_.size()).id
@@ -179,7 +197,8 @@ private:
         if (result == ApplyAddResult::Accepted) {
             expected_.add(message.side, id, price, qty, now(), number_);
         }
-        const ApplyAddResult actual = book_.apply_add(id, message.side, price, qty, now());
+        const ApplyAddResult actual =
+            counted(book_.apply_add(id, message.side, price, qty, now()));
         // An id that is used and a quantity of zero: either is a right reason to refuse.
         if (used && qty == Qty{0}) {
             return actual == ApplyAddResult::DuplicateOrderId ||
@@ -191,7 +210,7 @@ private:
     bool cancel(OrderId id) {
         const bool known = expected_.find(id) != nullptr;
         expected_.remove(id);
-        return book_.apply_cancel(id) ==
+        return counted(book_.apply_cancel(id)) ==
                (known ? ApplyCancelResult::Cancelled : ApplyCancelResult::UnknownOrderId);
     }
 
@@ -213,7 +232,7 @@ private:
             order->row.price = price;
             order->row.open_qty = qty;
         }
-        return book_.apply_modify(id, price, qty, now()) == result;
+        return counted(book_.apply_modify(id, price, qty, now())) == result;
     }
 
     bool reduce(OrderId id, Qty by) {
@@ -230,7 +249,7 @@ private:
                                                : ApplyReduceResult::OverReduced;
             expected_.remove(id);
         }
-        return book_.apply_reduce(id, by) == result;
+        return counted(book_.apply_reduce(id, by)) == result;
     }
 
     bool replace(OrderId id, const Message& message) {
@@ -253,7 +272,7 @@ private:
             expected_.remove(id);
             expected_.add(side, new_id, price, qty, now(), number_);
         }
-        return book_.apply_replace(id, new_id, price, qty, now()) == result;
+        return counted(book_.apply_replace(id, new_id, price, qty, now())) == result;
     }
 
     bool execute(OrderId id, const Message& message) {
@@ -286,7 +305,8 @@ private:
                 expected_.remove(id);
             }
         }
-        return book_.apply_execute(id, fill, TradeId{number_}, price, message.printable) == result;
+        return counted(book_.apply_execute(id, fill, TradeId{number_}, price,
+                                           message.printable)) == result;
     }
 
     static Price price_for(const SimpleBook::Resting* order, const Message& message) {
@@ -299,6 +319,7 @@ private:
     test_utils::RecordingListener recorder_;
     OrderBook book_{recorder_};
     SimpleBook expected_;
+    std::map<RejectReason, int> results_;
     std::optional<Trade> trade_expected_;
     int number_{0};   // the message's place in the list: a new order's id, and its time
 };
