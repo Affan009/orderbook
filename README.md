@@ -28,6 +28,7 @@ cmake --build --preset <preset>
 ctest --preset <preset>
 ```
 
+* Both presets turn on the standard library's own checks (`_GLIBCXX_ASSERTIONS`): a mistake such as an index past the end of a vector stops the program.
 * Everything was tested on Ubuntu 26.04.
 * Every push is built and tested on GitHub Actions (`.github/workflows/ci.yml`): both presets on Ubuntu 26.04, with compiler warnings treated as errors.
 

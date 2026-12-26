@@ -6,6 +6,10 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Checks inside the standard library, in every build: indexing past the end, front() of an empty
+# container and so on stop the program instead of reading the wrong memory.
+add_compile_options(-D_GLIBCXX_ASSERTIONS)
+
 option(ORDERBOOK_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 if(ORDERBOOK_SANITIZE)
@@ -13,8 +17,6 @@ if(ORDERBOOK_SANITIZE)
         -fsanitize=address,undefined
         -fno-omit-frame-pointer
         -fno-sanitize-recover=all
-        # Checks inside the standard library: indexing, front() of an empty container and so on.
-        -D_GLIBCXX_ASSERTIONS
         # Silent number conversions, names that hide other names, old-style casts.
         -Wconversion -Wsign-conversion -Wshadow -Wold-style-cast -Wnon-virtual-dtor
     )
