@@ -3,8 +3,10 @@
 // for as long as the rule still breaks, and prints the short list that is left.
 
 #include <cstddef>
+#include <map>
 #include <optional>
 #include <ostream>
+#include <variant>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -36,8 +38,8 @@ std::ostream& operator<<(std::ostream& os, const Action& action) {
               << action.price;
 }
 
-// Only ten prices, so buys and sells often meet and price levels often hold several orders. Two
-// submits for each cancel, so the book fills up.
+// Only ten prices, so orders often share a price and wait in a queue; with thousands of prices
+// almost every order would be alone at its own. Two submits for each cancel, so the book fills up.
 rc::Gen<Action> any_action() {
     return rc::gen::construct<Action>(
         rc::gen::weightedElement<Action::Kind>({{2, Action::Kind::Submit},
@@ -70,6 +72,32 @@ void perform(OrderBook& book, const Action& action, int number) {
               CancelResult::Cancelled);
 }
 
+// Where one order's quantity went, worked out from the events alone.
+struct Account {
+    Qty total{0};       // what the trader asked for in all
+    Qty traded{0};
+    Qty cancelled{0};
+};
+
+std::map<OrderId, Account> accounts_from(const std::vector<BookEvent>& events) {
+    std::map<OrderId, Account> accounts;
+    for (const BookEvent& event : events) {
+        if (const auto* accepted = std::get_if<OrderAccepted>(&event)) {
+            accounts[accepted->id].total = accepted->total_qty;
+        } else if (const auto* trade = std::get_if<Trade>(&event)) {
+            // One trade uses up quantity of both orders.
+            accounts[trade->maker_id].traded += trade->qty;
+            accounts[trade->taker_id].traded += trade->qty;
+        } else if (const auto* removed = std::get_if<OrderRemoved>(&event);
+                   removed != nullptr && removed->reason == RemoveReason::Cancelled) {
+            accounts[removed->id].cancelled += removed->open_qty;
+        } else if (const auto* ended = std::get_if<OrderEnded>(&event)) {
+            accounts[ended->id].cancelled += ended->unfilled_qty;
+        }
+    }
+    return accounts;
+}
+
 } // namespace
 
 RC_GTEST_PROP(BookProperties, TheBookStaysSoundAfterEveryAction, ()) {
@@ -81,5 +109,23 @@ RC_GTEST_PROP(BookProperties, TheBookStaysSoundAfterEveryAction, ()) {
         perform(book, action, ++number);
         RC_ASSERT(book.check_invariants() == std::nullopt);
         RC_ASSERT_FALSE(book.is_crossed());
+    }
+}
+
+// Quantity never appears or disappears: all of an order's total was traded, was cancelled, or still
+// rests in the book.
+RC_GTEST_PROP(BookProperties, EveryOrdersQuantityIsAccountedFor, ()) {
+    const auto actions = *rc::gen::container<std::vector<Action>>(any_action());
+
+    test_utils::RecordingListener recorder;
+    OrderBook book{recorder};
+    int number = 0;
+    for (const Action& action : actions) {
+        perform(book, action, ++number);
+        for (const auto& [id, account] : accounts_from(recorder.events)) {
+            const std::optional<Order> order = book.find_order(id);
+            const Qty resting = order.has_value() ? order->open_qty : Qty{0};
+            RC_ASSERT(account.total == account.traded + account.cancelled + resting);
+        }
     }
 }
