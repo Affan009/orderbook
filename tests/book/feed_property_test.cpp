@@ -23,7 +23,7 @@ using namespace feed_run;
 // every order, in the same order. A message with a mistake is refused and changes nothing.
 RC_GTEST_PROP(FeedProperties, TheBookHoldsExactlyWhatTheFeedSaid, ()) {
     const auto messages = *any_messages();
-    FeedRun run;
+    FeedRun run{*test_utils::any_scale()};
     for (const Message& message : messages) {
         RC_ASSERT(run.receive(message));
         RC_ASSERT(run.book().snapshot() == run.expected());
@@ -34,7 +34,7 @@ RC_GTEST_PROP(FeedProperties, TheBookHoldsExactlyWhatTheFeedSaid, ()) {
 // The answers to every question about the book are right, also while the feed leaves it crossed.
 RC_GTEST_PROP(FeedProperties, TheBookAnswersRightly, ()) {
     const auto messages = *any_messages();
-    FeedRun run;
+    FeedRun run{*test_utils::any_scale()};
     for (const Message& message : messages) {
         run.receive(message);
         RC_ASSERT(test_utils::answers_rightly(run.book(), run.expected()));
@@ -45,7 +45,7 @@ RC_GTEST_PROP(FeedProperties, TheBookAnswersRightly, ()) {
 // sends none. So a trade is sent when the feed reports a printable execution, and never otherwise.
 RC_GTEST_PROP(FeedProperties, EveryEventSaysWhatHappened, ()) {
     const auto messages = *any_messages();
-    FeedRun run;
+    FeedRun run{*test_utils::any_scale()};
     for (const Message& message : messages) {
         run.receive(message);
         RC_ASSERT(run.last_events() == run.events_expected());
@@ -55,7 +55,7 @@ RC_GTEST_PROP(FeedProperties, EveryEventSaysWhatHappened, ()) {
 // Whoever hears only the events knows exactly what is in the book, number by number.
 RC_GTEST_PROP(FeedProperties, AListenerCanRebuildTheBook, ()) {
     const auto messages = *any_messages();
-    FeedRun run;
+    FeedRun run{*test_utils::any_scale()};
     test_utils::EventMirror mirror;
     std::size_t read = 0;
     for (const Message& message : messages) {

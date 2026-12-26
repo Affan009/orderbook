@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -32,6 +33,7 @@ struct Reached {
     std::map<RemoveReason, int> removed;
     std::map<ReduceReason, int> reduced;
     std::map<EndReason, int> ended;
+    std::map<std::pair<OrderType, TimeInForce>, int> accepted;
     std::size_t most_orders{0};
     std::size_t longest_queue{0};
     std::size_t most_levels{0};
@@ -48,6 +50,9 @@ struct Reached {
             if (const auto* e = std::get_if<OrderRemoved>(&event)) ++removed[e->reason];
             if (const auto* e = std::get_if<OrderReduced>(&event)) ++reduced[e->reason];
             if (const auto* e = std::get_if<OrderEnded>(&event)) ++ended[e->reason];
+            if (const auto* e = std::get_if<OrderAccepted>(&event)) {
+                ++accepted[{e->order_type, e->time_in_force}];
+            }
             most_trades_in_a_call = std::max(most_trades_in_a_call, trades);
             if (std::visit([](const auto& e) { return e.last; }, event)) trades = 0;
         }
@@ -72,13 +77,11 @@ void expect_often(const std::map<Key, int>& counts, Key key, const std::string& 
     EXPECT_GE(found == counts.end() ? 0 : found->second, often_enough) << what;
 }
 
-// Every value of a result enum, from its first to `last`, except those that no list ever asks for.
+// Every value of a result enum, from its first to `last`.
 template <typename Result>
-void expect_every(const Reached& reached, Result last, const std::string& name,
-                  const std::vector<Result>& never_made = {}) {
+void expect_every(const Reached& reached, Result last, const std::string& name) {
     for (int value = 0; value <= static_cast<int>(last); ++value) {
         const auto result = static_cast<Result>(value);
-        if (std::ranges::find(never_made, result) != never_made.end()) continue;
         expect_often(reached.results, RejectReason{result}, name + " number " +
                                                             std::to_string(value));
     }
@@ -109,6 +112,13 @@ TEST(RandomLists, ReachEveryCaseOfTheTraderCalls) {
     expect_every(reached, SubmitResult::InvalidOwnerId, "SubmitResult");
     expect_every(reached, ModifyResult::InvalidOwnerId, "ModifyResult");
     expect_every(reached, CancelResult::InvalidOwnerId, "CancelResult");
+    for (const OrderType type : {OrderType::Limit, OrderType::Market}) {
+        for (int value = 0; value <= static_cast<int>(TimeInForce::GTD); ++value) {
+            expect_often(reached.accepted, {type, static_cast<TimeInForce>(value)},
+                         std::string{type == OrderType::Limit ? "limit" : "market"} +
+                             " order, time in force number " + std::to_string(value));
+        }
+    }
     expect_often(reached.removed, RemoveReason::Cancelled, "removed: Cancelled");
     expect_often(reached.removed, RemoveReason::Modified, "removed: Modified");
     expect_often(reached.removed, RemoveReason::Filled, "removed: Filled");
@@ -131,11 +141,10 @@ TEST(RandomLists, ReachEveryCaseOfTheTraderCalls) {
     EXPECT_GE(reached.most_trades_in_a_call, 5);
 }
 
-// A message never leaves out the id or the side: hand-written tests cover those.
 TEST(RandomLists, ReachEveryCaseOfTheFeedCalls) {
     Reached reached;
     for (int number = 0; number < lists; ++number) {
-        feed_run::FeedRun run;
+        feed_run::FeedRun run{make(test_utils::any_scale(), number, 1)};
         for (const feed_run::Message& message : make(feed_run::any_messages(), number, 0)) {
             run.receive(message);
             reached.look_at(run.book());
@@ -145,13 +154,11 @@ TEST(RandomLists, ReachEveryCaseOfTheFeedCalls) {
         reached.late_requests += run.late_messages();
     }
 
-    expect_every(reached, ApplyAddResult::ZeroQuantity, "ApplyAddResult",
-                 {ApplyAddResult::InvalidOrderId, ApplyAddResult::InvalidSide});
+    expect_every(reached, ApplyAddResult::ZeroQuantity, "ApplyAddResult");
     expect_every(reached, ApplyCancelResult::UnknownOrderId, "ApplyCancelResult");
     expect_every(reached, ApplyModifyResult::ZeroQuantity, "ApplyModifyResult");
     expect_every(reached, ApplyReduceResult::ZeroQuantity, "ApplyReduceResult");
-    expect_every(reached, ApplyReplaceResult::ZeroQuantity, "ApplyReplaceResult",
-                 {ApplyReplaceResult::InvalidOrderId});
+    expect_every(reached, ApplyReplaceResult::ZeroQuantity, "ApplyReplaceResult");
     expect_every(reached, ApplyExecuteResult::ZeroQuantity, "ApplyExecuteResult");
 
     EXPECT_GE(reached.ids_used_again, often_enough);

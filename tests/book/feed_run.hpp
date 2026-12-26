@@ -16,6 +16,7 @@
 #include <rapidcheck.h>
 
 #include "orderbook/book/order_book.hpp"
+#include "scale.hpp"
 #include "test_utils.hpp"
 
 namespace feed_run {
@@ -24,7 +25,8 @@ using namespace orderbook::book;
 using namespace orderbook::core;
 
 // One message of a feed. `pick` chooses one of the resting orders when its turn comes. Some
-// messages are wrong on purpose: an id the book does not know, an id it already has, no quantity.
+// messages are wrong on purpose: an id the book does not know, an id it already has, no quantity,
+// or the id or the side left out.
 struct Message {
     enum class Kind { Add, Cancel, Modify, Reduce, Replace, Execute, Clear };
     Kind kind;
@@ -39,10 +41,13 @@ struct Message {
     // A new order takes the id of one that is gone, and a wrong id is that of one that is gone.
     // With none gone yet: an id never used.
     bool gone_id;
+    bool no_id;     // of a replace: no new id
+    bool no_side;   // only an add has one
 };
 
 inline std::ostream& operator<<(std::ostream& os, const Message& message) {
     const auto resting = [&]() -> std::ostream& {
+        if (message.no_id && message.kind != Message::Kind::Replace) return os << " no id";
         if (!message.wrong_id) return os << " resting #" << message.pick;
         return os << (message.gone_id ? " gone id" : " unknown id");
     };
@@ -54,6 +59,8 @@ inline std::ostream& operator<<(std::ostream& os, const Message& message) {
         case Message::Kind::Add:
             os << (message.side == Side::Buy ? "add buy " : "add sell ") << message.qty << " @ "
                << message.price;
+            if (message.no_side) os << " without a side";
+            if (message.no_id) return os << " without an id";
             if (message.wrong_id) return os << " with a used id";
             return message.gone_id ? os << " with a gone id" : os;
         case Message::Kind::Cancel: os << "cancel"; return resting();
@@ -61,6 +68,7 @@ inline std::ostream& operator<<(std::ostream& os, const Message& message) {
         case Message::Kind::Reduce: os << "reduce"; return resting() << " by " << message.qty;
         case Message::Kind::Replace:
             os << "replace"; resting(); new_terms();
+            if (message.no_id) return os << " without a new id";
             if (message.used_new_id) return os << " with a used id";
             return message.gone_id ? os << " with a gone id" : os;
         case Message::Kind::Execute:
@@ -90,7 +98,9 @@ inline rc::Gen<Message> any_message(std::size_t others) {
         rc::gen::weightedElement<bool>({{9, false}, {1, true}}),
         rc::gen::weightedElement<bool>({{3, false}, {1, true}}),
         rc::gen::arbitrary<bool>(),
-        rc::gen::weightedElement<bool>({{3, false}, {1, true}}));
+        rc::gen::weightedElement<bool>({{3, false}, {1, true}}),
+        rc::gen::weightedElement<bool>({{39, false}, {1, true}}),
+        rc::gen::weightedElement<bool>({{39, false}, {1, true}}));
 }
 
 // Three lists in four are short, up to a hundred messages. The others have up to eight hundred and
@@ -159,6 +169,8 @@ private:
 // Both books, and everything the feed said to them.
 class FeedRun {
 public:
+    explicit FeedRun(const test_utils::Scale& scale) : scale_{scale} {}
+
     // Gives the message to both books. False if the real one gave a wrong result.
     bool receive(const Message& message) {
         ++number_;
@@ -166,14 +178,15 @@ public:
         events_expected_.clear();
         // A message about an order needs one: with an empty book it names an unknown id.
         const bool known = !message.wrong_id && expected_.size() > 0;
-        const OrderId id = known ? expected_.at(message.pick % expected_.size()).id
-                                 : gone_id_or(OrderId{1'000'000}, message);
+        OrderId id = known ? expected_.at(message.pick % expected_.size()).id
+                           : gone_id_or(OrderId{1'000'000}, message);
+        if (message.no_id && message.kind != Message::Kind::Replace) id = no_order_id;
         if (is_gone(id)) ++late_messages_;
         switch (message.kind) {
             case Message::Kind::Add: return add(message);
             case Message::Kind::Cancel: return cancel(id);
             case Message::Kind::Modify: return modify(id, message);
-            case Message::Kind::Reduce: return reduce(id, Qty{message.qty});
+            case Message::Kind::Reduce: return reduce(id, scale_.qty(message.qty));
             case Message::Kind::Replace: return replace(id, message);
             case Message::Kind::Execute: return execute(id, message);
             case Message::Kind::Clear: {
@@ -261,26 +274,26 @@ private:
 
     bool add(const Message& message) {
         const bool used = message.wrong_id && expected_.size() > 0;
-        const OrderId id = used ? expected_.at(message.pick % expected_.size()).id
-                                : gone_id_or(OrderId{number_}, message);
-        const Price price{message.price};
-        const Qty qty{message.qty};
-        ApplyAddResult result = ApplyAddResult::Accepted;
-        if (used) result = ApplyAddResult::DuplicateOrderId;
-        if (qty == Qty{0}) result = ApplyAddResult::ZeroQuantity;
-        if (result == ApplyAddResult::Accepted) {
+        OrderId id = used ? expected_.at(message.pick % expected_.size()).id
+                          : gone_id_or(OrderId{number_}, message);
+        if (message.no_id) id = no_order_id;
+        const Side side = message.no_side ? Side::None : message.side;
+        const Price price = scale_.price(message.price);
+        const Qty qty = scale_.qty(message.qty);
+        // Everything that is wrong with the message: each is a right reason to refuse it.
+        std::set<ApplyAddResult> wrong;
+        if (id == no_order_id) wrong.insert(ApplyAddResult::InvalidOrderId);
+        else if (used) wrong.insert(ApplyAddResult::DuplicateOrderId);
+        if (side == Side::None) wrong.insert(ApplyAddResult::InvalidSide);
+        if (qty == Qty{0}) wrong.insert(ApplyAddResult::ZeroQuantity);
+        if (wrong.empty()) {
             if (is_gone(id)) ++ids_used_again_;
-            expect_order(message.side, id, price, qty);
+            expect_order(side, id, price, qty);
         }
-        const ApplyAddResult actual =
-            counted(book_.apply_add(id, message.side, price, qty, now()));
-        if (result != ApplyAddResult::Accepted) expect_refusal(Operation::ApplyAdd, id, actual);
-        // An id that is used and a quantity of zero: either is a right reason to refuse.
-        if (used && qty == Qty{0}) {
-            return actual == ApplyAddResult::DuplicateOrderId ||
-                   actual == ApplyAddResult::ZeroQuantity;
-        }
-        return actual == result;
+        const ApplyAddResult actual = counted(book_.apply_add(id, side, price, qty, now()));
+        if (wrong.empty()) return actual == ApplyAddResult::Accepted;
+        expect_refusal(Operation::ApplyAdd, id, actual);
+        return wrong.contains(actual);
     }
 
     bool cancel(OrderId id) {
@@ -296,7 +309,7 @@ private:
     bool modify(OrderId id, const Message& message) {
         SimpleBook::Resting* order = expected_.find(id);
         const Price price = price_for(order, message);
-        const Qty qty{message.qty};
+        const Qty qty = scale_.qty(message.qty);
         ApplyModifyResult result = ApplyModifyResult::Modified;
         if (order == nullptr) {
             result = ApplyModifyResult::UnknownOrderId;
@@ -347,10 +360,13 @@ private:
         if (message.used_new_id && expected_.size() > 0) {
             new_id = expected_.at(static_cast<std::size_t>(message.price) % expected_.size()).id;
         }
+        if (message.no_id) new_id = no_order_id;
         const Price price = price_for(order, message);
-        const Qty qty{message.qty};
+        const Qty qty = scale_.qty(message.qty);
         ApplyReplaceResult result = ApplyReplaceResult::Replaced;
-        if (order == nullptr) {
+        if (new_id == no_order_id) {
+            result = ApplyReplaceResult::InvalidOrderId;
+        } else if (order == nullptr) {
             result = ApplyReplaceResult::UnknownOrderId;
         } else if (qty == Qty{0}) {
             result = ApplyReplaceResult::ZeroQuantity;
@@ -369,10 +385,10 @@ private:
 
     bool execute(OrderId id, const Message& message) {
         SimpleBook::Resting* order = expected_.find(id);
-        const Qty fill{message.qty};
+        const Qty fill = scale_.qty(message.qty);
         // A feed may name another price than the order's own, for example an auction's.
         const std::optional<Price> price =
-            message.keep_price ? std::nullopt : std::optional{Price{message.price}};
+            message.keep_price ? std::nullopt : std::optional{scale_.price(message.price)};
         ApplyExecuteResult result = ApplyExecuteResult::PartiallyFilled;
         if (order == nullptr) {
             result = ApplyExecuteResult::UnknownOrderId;
@@ -404,13 +420,14 @@ private:
                                            message.printable)) == result;
     }
 
-    static Price price_for(const SimpleBook::Resting* order, const Message& message) {
-        return message.keep_price && order != nullptr ? order->row.price : Price{message.price};
+    Price price_for(const SimpleBook::Resting* order, const Message& message) const {
+        if (message.keep_price && order != nullptr) return order->row.price;
+        return scale_.price(message.price);
     }
 
-    // Three messages in a row share one time: the book must go by the order they came in.
-    Timestamp now() const { return Timestamp{std::chrono::seconds{number_ / 3}}; }
+    Timestamp now() const { return test_utils::time_of(number_); }
 
+    test_utils::Scale scale_;
     test_utils::RecordingListener recorder_;
     OrderBook book_{recorder_};
     SimpleBook expected_;

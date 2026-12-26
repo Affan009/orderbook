@@ -20,6 +20,7 @@
 #include <rapidcheck.h>
 
 #include "orderbook/book/order_book.hpp"
+#include "scale.hpp"
 #include "test_utils.hpp"
 
 namespace random_run {
@@ -29,10 +30,6 @@ using namespace orderbook::core;
 
 // 128-bit integer (a GCC extension): two large numbers multiplied or added can pass 64 bits.
 __extension__ typedef __int128 Int128;
-
-// How long a submitted order may live: the first three may rest. Market: it names no price and
-// never rests. A modify only looks at whether this is Market.
-enum class Style { Gtc, Gfd, Gtd, Ioc, Fok, Market };
 
 // Requests with one thing wrong, which the book must refuse.
 enum class Mistake {
@@ -62,7 +59,8 @@ struct Action {
     enum class Kind { Submit, Modify, Cancel, EndOfDay, Clear, Mistake };
     Kind kind;
     Side side;
-    Style style;
+    bool at_market;     // no price: it takes what it finds, and never rests
+    TimeInForce time_in_force;
     int price;
     bool keep_price;    // a modify that leaves the price as it is
     int qty;
@@ -71,7 +69,7 @@ struct Action {
     int firm;
     int group;
     std::optional<SelfMatchMode> self_match;
-    int days;           // a GTD order's days after today
+    int days;           // a GTD order's days after today; 3 at the end of a day: a weekend follows
     Mistake mistake;
     // A new order takes the id of one that is gone, and a request about an unknown order names one
     // that is gone, as when a cancel comes too late. With none gone yet: an id never used.
@@ -100,7 +98,9 @@ inline std::ostream& print_self_match(std::ostream& os, const Action& action) {
 // How RapidCheck prints an action when a rule breaks.
 inline std::ostream& operator<<(std::ostream& os, const Action& action) {
     if (action.kind == Action::Kind::Cancel) return os << "cancel resting #" << action.pick;
-    if (action.kind == Action::Kind::EndOfDay) return os << "end of day";
+    if (action.kind == Action::Kind::EndOfDay) {
+        return os << (action.days == 3 ? "end of day before a weekend" : "end of day");
+    }
     if (action.kind == Action::Kind::Clear) return os << "clear";
     if (action.kind == Action::Kind::Mistake) {
         return os << "mistake (" << name_of(action.mistake) << "), "
@@ -111,7 +111,7 @@ inline std::ostream& operator<<(std::ostream& os, const Action& action) {
     } else {
         os << (action.side == Side::Buy ? "buy " : "sell ") << action.qty;
     }
-    if (action.style == Style::Market) {
+    if (action.at_market) {
         os << " at market";
     } else if (action.kind == Action::Kind::Modify && action.keep_price) {
         os << " @ same price";
@@ -119,10 +119,10 @@ inline std::ostream& operator<<(std::ostream& os, const Action& action) {
         os << " @ " << action.price;
     }
     if (action.kind == Action::Kind::Submit) {
-        if (action.style == Style::Gfd) os << " GFD";
-        if (action.style == Style::Gtd) os << " GTD +" << action.days;
-        if (action.style == Style::Ioc) os << " IOC";
-        if (action.style == Style::Fok) os << " FOK";
+        if (action.time_in_force == TimeInForce::GFD) os << " GFD";
+        if (action.time_in_force == TimeInForce::GTD) os << " GTD +" << action.days;
+        if (action.time_in_force == TimeInForce::IOC) os << " IOC";
+        if (action.time_in_force == TimeInForce::FOK) os << " FOK";
         if (action.gone_id) os << " with the id of gone #" << action.pick;
     }
     return print_self_match(os, action);
@@ -141,12 +141,12 @@ inline rc::Gen<Action> any_action() {
                                                 {1, Action::Kind::Clear},
                                                 {2, Action::Kind::Mistake}}),
         rc::gen::element(Side::Buy, Side::Sell),
-        rc::gen::weightedElement<Style>({{3, Style::Gtc},
-                                         {2, Style::Gfd},
-                                         {2, Style::Gtd},
-                                         {1, Style::Ioc},
-                                         {1, Style::Fok},
-                                         {1, Style::Market}}),
+        rc::gen::weightedElement<bool>({{9, false}, {1, true}}),
+        rc::gen::weightedElement<TimeInForce>({{3, TimeInForce::GTC},
+                                               {2, TimeInForce::GFD},
+                                               {2, TimeInForce::GTD},
+                                               {1, TimeInForce::IOC},
+                                               {1, TimeInForce::FOK}}),
         rc::gen::inRange(100, 110),
         rc::gen::arbitrary<bool>(),
         rc::gen::inRange(1, 51),
@@ -188,30 +188,16 @@ inline rc::Gen<std::vector<Action>> any_actions() {
          {1, rc::gen::scale(8, rc::gen::container<std::vector<Action>>(filling_action()))}});
 }
 
-// Added to every price of a list of actions, which are 100 to 119: usually nothing; or it moves
-// them around zero, or up or down to the last price there is.
-enum class PriceShift : std::int64_t {
-    None = 0,
-    AroundZero = -105,
-    ToHighest = std::numeric_limits<std::int64_t>::max() - 119,
-    ToLowest = std::numeric_limits<std::int64_t>::min()   // price() leaves out the 100
-};
-
 // The settings of the book a list of actions runs on, and how large its prices and quantities are.
 struct Venue {
     MatchRule match_rule;
     int pro_rata_minimum;
     std::optional<std::int64_t> protection_band;   // the largest one reaches past the last price
     std::optional<SelfMatchMode> self_match_default;
-    PriceShift shift;
-    // Every quantity is multiplied by this. The large one leaves room to add up a thousand orders.
-    std::int64_t lot;
+    test_utils::Scale scale;
 
-    Price price(int in_list) const {
-        const int from = (shift == PriceShift::ToLowest) ? in_list - 100 : in_list;
-        return Price{static_cast<std::int64_t>(shift) + from};
-    }
-    Qty qty(int in_list) const { return Qty{in_list * lot}; }
+    Price price(int in_list) const { return scale.price(in_list); }
+    Qty qty(int in_list) const { return scale.qty(in_list); }
 
     BookConfig config() const {
         BookConfig config{.self_match_default = self_match_default, .match_rule = match_rule,
@@ -228,17 +214,13 @@ inline std::ostream& operator<<(std::ostream& os, const Venue& venue) {
     if (venue.self_match_default.has_value()) {
         os << ", default" << name_of(*venue.self_match_default);
     }
-    if (venue.shift == PriceShift::AroundZero) os << ", prices around zero (100 is -5)";
-    if (venue.shift == PriceShift::ToHighest) os << ", highest prices (119 is the last)";
-    if (venue.shift == PriceShift::ToLowest) os << ", lowest prices (100 is the last)";
-    if (venue.lot != 1) os << ", quantities times " << venue.lot;
-    return os;
+    return os << ", " << venue.scale;
 }
 
 inline rc::Gen<Venue> any_venue() {
     return rc::gen::construct<Venue>(
         rc::gen::element(MatchRule::Fifo, MatchRule::ProRata),
-        rc::gen::element(1, 2, 4, 10),
+        rc::gen::element(0, 1, 2, 4, 10),
         rc::gen::weightedElement<std::optional<std::int64_t>>(
             {{4, std::nullopt},
              {2, 0},
@@ -251,11 +233,7 @@ inline rc::Gen<Venue> any_venue() {
              {1, SelfMatchMode::CancelOldest},
              {1, SelfMatchMode::CancelBoth},
              {1, SelfMatchMode::Decrement}}),
-        rc::gen::weightedElement<PriceShift>({{5, PriceShift::None},
-                                              {1, PriceShift::AroundZero},
-                                              {1, PriceShift::ToHighest},
-                                              {1, PriceShift::ToLowest}}),
-        rc::gen::weightedElement<std::int64_t>({{3, 1}, {1, 99'999'999'999'989}}));
+        test_utils::any_scale());
 }
 
 // What the test itself knows about one order. Side, price, place in line and total come from the
@@ -319,7 +297,7 @@ public:
             case Action::Kind::Submit: submit(action); break;
             case Action::Kind::Modify: if (order != nullptr) modify(*order, action); break;
             case Action::Kind::Cancel: if (order != nullptr) cancel(*order); break;
-            case Action::Kind::EndOfDay: end_of_day(); break;
+            case Action::Kind::EndOfDay: end_of_day(action.days == 3 ? 3 : 1); break;
             case Action::Kind::Clear: clear(); break;
             case Action::Kind::Mistake: make_mistake(action, order); break;
         }
@@ -380,18 +358,14 @@ private:
     void submit(const Action& action) {
         const OrderId id = gone_or_new_id(action);
         if (accounts_.contains(id)) ++ids_used_again_;
-        const bool is_market = (action.style == Style::Market);
-        TimeInForce time_in_force = TimeInForce::GFD;
-        if (action.style == Style::Gtc) time_in_force = TimeInForce::GTC;
-        if (action.style == Style::Gtd) time_in_force = TimeInForce::GTD;
-        if (action.style == Style::Ioc) time_in_force = TimeInForce::IOC;
-        if (action.style == Style::Fok) time_in_force = TimeInForce::FOK;
+        const bool is_market = action.at_market;
+        const TimeInForce time_in_force = action.time_in_force;
         const std::optional<Price> price =
             is_market ? std::nullopt : std::optional{venue_.price(action.price)};
         accounts_[id] = Account{.side = action.side,
                                 .price = is_market ? protection_limit(action.side) : price,
                                 .is_market = is_market,
-                                .all_or_nothing = (action.style == Style::Fok),
+                                .all_or_nothing = (time_in_force == TimeInForce::FOK),
                                 .time_in_force = time_in_force,
                                 .last_day = last_day(action),
                                 .in_line_since = number_, .firm = action.firm,
@@ -401,7 +375,7 @@ private:
         taker_id_ = id;
 
         const MarketDate expire_date =
-            action.style == Style::Gtd ? date_of(today_ + action.days) : no_market_date;
+            time_in_force == TimeInForce::GTD ? date_of(today_ + action.days) : no_market_date;
         const OrderType order_type = is_market ? OrderType::Market : OrderType::Limit;
         accepted_due_ = OrderAccepted{.seq = SeqNum{0}, .id = id, .price = price,
                                       .total_qty = venue_.qty(action.qty), .arrival_time = now(),
@@ -430,7 +404,7 @@ private:
 
     void modify(const OrderRow& order, const Action& action) {
         Account& account = accounts_[order.id];
-        const bool is_market = (action.style == Style::Market);
+        const bool is_market = action.at_market;
         std::optional<Price> price = action.keep_price ? account.price : venue_.price(action.price);
         if (is_market) price = std::nullopt;
 
@@ -502,8 +476,8 @@ private:
         return Price{static_cast<std::int64_t>(limit)};
     }
 
-    void end_of_day() {
-        ++today_;
+    void end_of_day(int days_to_the_next) {
+        today_ += days_to_the_next;
         std::vector<OrderId> expected;
         for (const Side side : {Side::Buy, Side::Sell}) {
             for (const auto& [id, account] : resting_in_order(side)) {
@@ -675,7 +649,7 @@ private:
                         .self_match_group = SelfMatchGroup(account.group),
                         .price = *account.price, .open_qty = account.open(),
                         .executed_qty = account.traded,
-                        .arrival_time = time_of(account.in_line_since)};
+                        .arrival_time = test_utils::time_of(account.in_line_since)};
     }
 
     // Days are counted from 0, the day the run starts.
@@ -684,8 +658,8 @@ private:
     }
 
     std::optional<int> last_day(const Action& action) const {
-        if (action.style == Style::Gfd) return today_;
-        if (action.style == Style::Gtd) return today_ + action.days;
+        if (action.time_in_force == TimeInForce::GFD) return today_;
+        if (action.time_in_force == TimeInForce::GTD) return today_ + action.days;
         return std::nullopt;
     }
 
@@ -959,9 +933,7 @@ private:
         return snapshot.bids;
     }
 
-    // Three actions in a row share one time: the book must go by the order they came in.
-    static Timestamp time_of(int number) { return Timestamp{std::chrono::seconds{number / 3}}; }
-    Timestamp now() const { return time_of(number_); }
+    Timestamp now() const { return test_utils::time_of(number_); }
 
     Venue venue_;
     test_utils::RecordingListener recorder_;
