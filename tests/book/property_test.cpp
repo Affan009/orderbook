@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
+#include "book_answers.hpp"
 #include "event_mirror.hpp"
 #include "orderbook/book/order_book.hpp"
 #include "random_run.hpp"
@@ -52,6 +53,22 @@ RC_GTEST_PROP(BookProperties, EveryRestingOrderIsAsItsTraderAsked, ()) {
     for (const Action& action : actions) {
         run.perform(action);
         RC_ASSERT(run.book().snapshot() == run.expected_book());
+    }
+}
+
+// Whatever you ask the book, about its prices, its levels or one order, the answer is what a plain
+// count over the resting orders gives. An order that is gone has no answer.
+RC_GTEST_PROP(BookProperties, TheBookAnswersRightly, ()) {
+    const auto actions = *any_actions();
+    RandomRun run{*any_venue()};
+    for (const Action& action : actions) {
+        run.perform(action);
+        RC_ASSERT(test_utils::answers_rightly(run.book(), run.expected_book()));
+        for (const auto& [id, account] : run.accounts()) {
+            if (account.open() > Qty{0}) continue;
+            RC_ASSERT_FALSE(run.book().find_order(id).has_value());
+            RC_ASSERT_FALSE(run.book().queue_ahead(id).has_value());
+        }
     }
 }
 

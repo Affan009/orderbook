@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
+#include "book_answers.hpp"
 #include "event_mirror.hpp"
 #include "feed_run.hpp"
 #include "orderbook/book/order_book.hpp"
@@ -27,6 +28,16 @@ RC_GTEST_PROP(FeedProperties, TheBookHoldsExactlyWhatTheFeedSaid, ()) {
         RC_ASSERT(run.receive(message));
         RC_ASSERT(run.book().snapshot() == run.expected());
         RC_ASSERT(run.book().check_invariants() == std::nullopt);
+    }
+}
+
+// The answers to every question about the book are right, also while the feed leaves it crossed.
+RC_GTEST_PROP(FeedProperties, TheBookAnswersRightly, ()) {
+    const auto messages = *any_messages();
+    FeedRun run;
+    for (const Message& message : messages) {
+        run.receive(message);
+        RC_ASSERT(test_utils::answers_rightly(run.book(), run.expected()));
     }
 }
 
