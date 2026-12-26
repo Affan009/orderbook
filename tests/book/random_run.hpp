@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <map>
 #include <optional>
@@ -68,18 +69,22 @@ struct Action {
     Mistake mistake;
 };
 
+inline const char* name_of(SelfMatchMode mode) {
+    switch (mode) {
+        case SelfMatchMode::CancelNewest: return " CancelNewest";
+        case SelfMatchMode::CancelOldest: return " CancelOldest";
+        case SelfMatchMode::CancelBoth: return " CancelBoth";
+        case SelfMatchMode::Decrement: return " Decrement";
+    }
+    return " ?";
+}
+
 inline std::ostream& print_self_match(std::ostream& os, const Action& action) {
     if (action.kind == Action::Kind::Submit) {
         os << ", firm " << action.firm;
         if (action.group != 0) os << " group " << action.group;
     }
-    if (!action.self_match.has_value()) return os;
-    switch (*action.self_match) {
-        case SelfMatchMode::CancelNewest: return os << ", CancelNewest";
-        case SelfMatchMode::CancelOldest: return os << ", CancelOldest";
-        case SelfMatchMode::CancelBoth: return os << ", CancelBoth";
-        case SelfMatchMode::Decrement: return os << ", Decrement";
-    }
+    if (action.self_match.has_value()) os << ',' << name_of(*action.self_match);
     return os;
 }
 
@@ -152,18 +157,58 @@ inline rc::Gen<std::vector<Action>> any_actions() {
     return rc::gen::container<std::vector<Action>>(any_action());
 }
 
+// The settings of the book a list of actions runs on.
+struct Venue {
+    MatchRule match_rule;
+    int pro_rata_minimum;
+    std::optional<int> protection_band;
+    std::optional<SelfMatchMode> self_match_default;
+
+    BookConfig config() const {
+        BookConfig config{.self_match_default = self_match_default, .match_rule = match_rule,
+                          .pro_rata_minimum = Qty{pro_rata_minimum}};
+        if (protection_band.has_value()) config.protection_band = PriceDelta{*protection_band};
+        return config;
+    }
+};
+
+inline std::ostream& operator<<(std::ostream& os, const Venue& venue) {
+    if (venue.match_rule == MatchRule::Fifo) os << "time priority";
+    else os << "pro-rata, minimum " << venue.pro_rata_minimum;
+    if (venue.protection_band.has_value()) os << ", band " << *venue.protection_band;
+    if (venue.self_match_default.has_value()) {
+        os << ", default" << name_of(*venue.self_match_default);
+    }
+    return os;
+}
+
+inline rc::Gen<Venue> any_venue() {
+    return rc::gen::construct<Venue>(
+        rc::gen::element(MatchRule::Fifo, MatchRule::ProRata),
+        rc::gen::inRange(1, 5),
+        rc::gen::weightedElement<std::optional<int>>({{2, std::nullopt}, {1, 0}, {1, 1}, {1, 3}}),
+        rc::gen::weightedElement<std::optional<SelfMatchMode>>(
+            {{6, std::nullopt},
+             {1, SelfMatchMode::CancelNewest},
+             {1, SelfMatchMode::CancelOldest},
+             {1, SelfMatchMode::CancelBoth},
+             {1, SelfMatchMode::Decrement}}));
+}
+
 // What the test itself knows about one order. Side, price, place in line and total come from the
 // trader's own requests, never from the book: a book that got one wrong would otherwise be checked
 // against its own mistake.
 struct Account {
     Side side{Side::None};
-    std::optional<Price> price;     // empty for a market order
+    // A market order's is its protection limit, or empty with none.
+    std::optional<Price> price;
+    bool is_market{false};
     bool all_or_nothing{false};     // FOK
     std::optional<int> last_day{};  // the last day it may rest; empty: until it is cancelled
     int in_line_since{0};           // the number of the action that gave it its place in line
     int firm{0};
     int group{0};                   // 0: no group
-    std::optional<SelfMatchMode> self_match;   // what its last submit or modify asked for
+    std::optional<SelfMatchMode> self_match;   // its own last request's, or else the venue's
     Qty total{0};                   // what the trader asked for in all
     Qty traded{0};
     Qty cancelled{0};               // also: expired, or cleared with the whole book
@@ -194,10 +239,10 @@ inline bool is_own_order(const Account& a, const Account& b) {
 // One book, everything done to it, and the account of every order.
 class RandomRun {
 public:
-    RandomRun() = default;
+    explicit RandomRun(const Venue& venue) : venue_{venue}, book_{recorder_, venue.config()} {}
 
     // The same book with its order index laid out differently, which must change nothing.
-    explicit RandomRun(std::size_t index_buckets) {
+    RandomRun(const Venue& venue, std::size_t index_buckets) : RandomRun{venue} {
         OrderBookTestAccess::orders_by_id(book_).rehash(index_buckets);
     }
 
@@ -214,14 +259,17 @@ public:
             case Action::Kind::Mistake: make_mistake(action.mistake, order); break;
         }
         read_new_events();
+        // Pro-rata: every order that was due a share got it.
+        if (!shares_due_.empty()) traded_by_the_rule_ = false;
+        shares_due_.clear();
     }
 
     const OrderBook& book() const { return book_; }
     const std::map<OrderId, Account>& accounts() const { return accounts_; }
     const std::vector<BookEvent>& events() const { return recorder_.events; }
 
-    // Every trade so far was with the first order in line, at that order's price.
-    bool traded_in_turn() const { return traded_in_turn_; }
+    // Every trade so far was at the best price, with the orders and sizes the venue's rule names.
+    bool traded_by_the_rule() const { return traded_by_the_rule_; }
     // Every order that gave up so far had nothing left to trade with (a FOK: not enough).
     bool gave_up_rightly() const { return gave_up_rightly_; }
     // Every time an order met its own firm's so far, what its self-match mode says happened.
@@ -237,11 +285,14 @@ private:
         const bool is_market = (action.style == Style::Market);
         const std::optional<Price> price =
             is_market ? std::nullopt : std::optional{Price{action.price}};
-        accounts_[id] = Account{.side = action.side, .price = price,
+        accounts_[id] = Account{.side = action.side,
+                                .price = is_market ? protection_limit(action.side) : price,
+                                .is_market = is_market,
                                 .all_or_nothing = (action.style == Style::Fok),
                                 .last_day = last_day(action),
                                 .in_line_since = number_, .firm = action.firm,
-                                .group = action.group, .self_match = action.self_match,
+                                .group = action.group,
+                                .self_match = mode_for(action),
                                 .total = Qty{action.qty}};
         taker_id_ = id;
 
@@ -274,8 +325,9 @@ private:
         account.self_match_cut = Qty{0};
         // Only the same price with no more quantity keeps its place in line.
         if (price != account.price || account.open() > old_open) account.in_line_since = number_;
-        account.price = price;
-        account.self_match = action.self_match;
+        account.price = is_market ? protection_limit(account.side) : price;
+        account.is_market = is_market;
+        account.self_match = mode_for(action);
         taker_id_ = order.id;
 
         (void)book_.modify_order({.id = order.id, .owner = order.owner,
@@ -287,6 +339,20 @@ private:
     void cancel(const OrderRow& order) {
         RC_ASSERT(book_.cancel_order({.id = order.id, .owner = order.owner}) ==
                   CancelResult::Cancelled);
+    }
+
+    std::optional<SelfMatchMode> mode_for(const Action& action) const {
+        return action.self_match.has_value() ? action.self_match : venue_.self_match_default;
+    }
+
+    // How far a market order may trade: the band past the best opposite price when it arrives.
+    std::optional<Price> protection_limit(Side taker_side) const {
+        const Side other_side = (taker_side == Side::Buy) ? Side::Sell : Side::Buy;
+        const auto resting = resting_in_order(other_side);
+        if (!venue_.protection_band.has_value() || resting.empty()) return std::nullopt;
+        const std::int64_t best = resting.front().second->price->value();
+        const std::int64_t band = *venue_.protection_band;
+        return Price{taker_side == Side::Buy ? best + band : best - band};
     }
 
     void end_of_day() {
@@ -439,7 +505,7 @@ private:
         for (; events_read_ < recorder_.events.size(); ++events_read_) {
             const BookEvent& event = recorder_.events[events_read_];
             if (const auto* trade = std::get_if<Trade>(&event)) {
-                if (!is_in_turn(*trade)) traded_in_turn_ = false;
+                if (!follows_the_rule(*trade)) traded_by_the_rule_ = false;
                 const Account& taker = accounts_[trade->taker_id];
                 if (taker.self_match.has_value() &&
                     is_own_order(taker, accounts_[trade->maker_id])) {
@@ -475,8 +541,9 @@ private:
             taker.self_match == SelfMatchMode::Decrement
                 ? qty == std::min(maker.open(), taker.open())
                 : all_of_it && (taker.self_match == SelfMatchMode::CancelOldest ||
-                                taker.self_match == SelfMatchMode::CancelBoth);
-        if (first_for(taker) != &maker || !is_own_order(taker, maker) || !mode_does_this) {
+                                (taker.self_match == SelfMatchMode::CancelBoth &&
+                                 !just_met_own_order()));   // it stops at the first one
+        if (own_order_in_the_way(taker) != &maker || !mode_does_this || !shares_due_.empty()) {
             self_match_rightly_ = false;
         }
         if (taker.self_match == SelfMatchMode::Decrement) {
@@ -496,23 +563,27 @@ private:
             stopped_by_self_match != must_stop_for_self_match(taker)) {
             self_match_rightly_ = false;
         }
-        if (!stopped_by_self_match && ended.unfilled_qty > Qty{0} && !must_give_up(taker)) {
+        if (!stopped_by_self_match && ended.unfilled_qty > Qty{0} &&
+            (!must_give_up(taker) || ended.reason != reason_to_give_up(taker))) {
             gave_up_rightly_ = false;
         }
         taker.cancelled += ended.unfilled_qty;
     }
 
+    // Was the event before this one a self-match?
+    bool just_met_own_order() const {
+        return events_read_ > 0 && self_match_event_ == events_read_ - 1;
+    }
+
     // CancelNewest stops the taker in front of its own firm's order; CancelBoth right after that
     // order was cancelled; Decrement when the last cut used the taker up.
     bool must_stop_for_self_match(const Account& taker) const {
-        const bool just_met_one = events_read_ > 0 && self_match_event_ == events_read_ - 1;
         if (taker.self_match == SelfMatchMode::CancelNewest) {
-            const Account* first = first_for(taker);
-            return taker.open() > Qty{0} && first != nullptr && is_own_order(taker, *first);
+            return taker.open() > Qty{0} && own_order_in_the_way(taker) != nullptr;
         }
-        if (taker.self_match == SelfMatchMode::CancelBoth) return just_met_one;
+        if (taker.self_match == SelfMatchMode::CancelBoth) return just_met_own_order();
         if (taker.self_match == SelfMatchMode::Decrement) {
-            return just_met_one && taker.open() == Qty{0};
+            return just_met_own_order() && taker.open() == Qty{0};
         }
         return false;
     }
@@ -531,16 +602,80 @@ private:
         return line;
     }
 
-    const Account* first_for(const Account& taker) const {
-        const std::vector<const Account*> line = line_for(taker);
-        return line.empty() ? nullptr : line.front();
+    // The part of a line at its best price.
+    static std::vector<const Account*> best_level(const std::vector<const Account*>& line) {
+        std::vector<const Account*> level;
+        for (const Account* maker : line) {
+            if (maker->price == line.front()->price) level.push_back(maker);
+        }
+        return level;
     }
 
-    // Looks at the orders as they were just before the trade.
-    bool is_in_turn(const Trade& trade) const {
+    // The taker's own firm's order that it meets now, or nullptr. Under time priority it meets
+    // only the first in line; under pro-rata the whole best price at once, oldest first.
+    const Account* own_order_in_the_way(const Account& taker) const {
+        const std::vector<const Account*> line = line_for(taker);
+        if (line.empty()) return nullptr;
+        if (venue_.match_rule == MatchRule::Fifo) {
+            return is_own_order(taker, *line.front()) ? line.front() : nullptr;
+        }
+        for (const Account* maker : best_level(line)) {
+            if (is_own_order(taker, *maker)) return maker;
+        }
+        return nullptr;
+    }
+
+    // What one order gets when a price is shared, and which order it is.
+    struct Share {
+        const Account* maker;
+        Qty qty;
+    };
+
+    // Pro-rata: how the best price is shared, oldest first, without those that get nothing. Each
+    // gets its part of the incoming quantity, rounded down, or nothing below the minimum; what is
+    // left over goes to the oldest.
+    std::vector<Share> shares_for(const Account& taker) const {
+        const std::vector<const Account*> level = best_level(line_for(taker));
+        Qty waiting{0};
+        for (const Account* maker : level) waiting += maker->open();
+        const Qty incoming = std::min(taker.open(), waiting);
+
+        std::vector<Share> shares;
+        Qty left = incoming;
+        for (const Account* maker : level) {
+            Qty qty{maker->open().value() * incoming.value() / waiting.value()};
+            if (incoming < waiting && qty < Qty{venue_.pro_rata_minimum}) qty = Qty{0};
+            left -= qty;
+            shares.push_back({maker, qty});
+        }
+        for (Share& share : shares) {
+            const Qty extra = std::min(left, share.maker->open() - share.qty);
+            share.qty += extra;
+            left -= extra;
+        }
+        std::erase_if(shares, [](const Share& share) { return share.qty == Qty{0}; });
+        return shares;
+    }
+
+    // Looks at the orders as they were just before the trade. Under pro-rata, the first trade at a
+    // price fixes what every order there is due.
+    bool follows_the_rule(const Trade& trade) {
         const Account& maker = accounts_.at(trade.maker_id);
         const Account& taker = accounts_.at(trade.taker_id);
-        return first_for(taker) == &maker && trade.price == maker.price;
+        if (trade.price != maker.price) return false;
+
+        if (venue_.match_rule == MatchRule::Fifo) {
+            const std::vector<const Account*> line = line_for(taker);
+            return !line.empty() && line.front() == &maker &&
+                   trade.qty == std::min(taker.open(), maker.open());
+        }
+        if (shares_due_.empty()) {
+            if (line_for(taker).empty()) return false;
+            for (const Share& share : shares_for(taker)) shares_due_.push_back(share);
+        }
+        const Share due = shares_due_.front();
+        shares_due_.erase(shares_due_.begin());
+        return due.maker == &maker && due.qty == trade.qty;
     }
 
     // A FOK gives up before trading anything, when it could not trade in full. Any other order
@@ -550,19 +685,32 @@ private:
         return line_for(taker).empty();
     }
 
-    // CancelOldest clears the taker's own firm's orders out of the way; every other mode would stop
-    // or shrink the taker there, so it could not trade in full.
+    // A market order that leaves orders behind was stopped by its protection limit.
+    EndReason reason_to_give_up(const Account& taker) const {
+        if (taker.all_or_nothing) return EndReason::InsufficientQty;
+        const Side other_side = (taker.side == Side::Buy) ? Side::Sell : Side::Buy;
+        const bool orders_left = !resting_in_order(other_side).empty();
+        return taker.is_market && orders_left ? EndReason::ProtectionLimit : EndReason::NoLiquidity;
+    }
+
+    // CancelOldest clears the taker's own firm's orders out of the way. Every other mode would stop
+    // or shrink the taker there, so it could not trade in full: under time priority when it gets to
+    // that order, under pro-rata as soon as it gets to that price.
     bool could_fill(const Account& taker) const {
+        std::vector<const Account*> line = line_for(taker);
         Qty available{0};
-        for (const Account* maker : line_for(taker)) {
-            if (available >= taker.total) return true;
-            if (taker.self_match.has_value() && is_own_order(taker, *maker)) {
-                if (taker.self_match != SelfMatchMode::CancelOldest) return false;
-                continue;
+        while (!line.empty()) {
+            const std::vector<const Account*> met_together =
+                venue_.match_rule == MatchRule::Fifo ? std::vector{line.front()} : best_level(line);
+            line.erase(line.begin(), line.begin() + std::ssize(met_together));
+            for (const Account* maker : met_together) {
+                const bool is_own = taker.self_match.has_value() && is_own_order(taker, *maker);
+                if (is_own && taker.self_match != SelfMatchMode::CancelOldest) return false;
+                if (!is_own) available += maker->open();
             }
-            available += maker->open();
+            if (available >= taker.total) return true;
         }
-        return available >= taker.total;
+        return false;
     }
 
     std::vector<OrderRow> all_resting() const {
@@ -573,11 +721,13 @@ private:
 
     Timestamp now() const { return Timestamp{std::chrono::seconds{number_}}; }
 
+    Venue venue_;
     test_utils::RecordingListener recorder_;
-    OrderBook book_{recorder_};
+    OrderBook book_;
     std::map<OrderId, Account> accounts_;
     std::size_t events_read_{0};
-    bool traded_in_turn_{true};
+    std::vector<Share> shares_due_;   // pro-rata: what the price being shared still owes
+    bool traded_by_the_rule_{true};
     bool gave_up_rightly_{true};
     bool self_match_rightly_{true};
     bool expired_rightly_{true};

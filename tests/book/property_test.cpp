@@ -19,7 +19,7 @@ using namespace random_run;
 
 RC_GTEST_PROP(BookProperties, TheBookStaysSoundAfterEveryAction, ()) {
     const auto actions = *any_actions();
-    RandomRun run;
+    RandomRun run{*any_venue()};
     for (const Action& action : actions) {
         run.perform(action);
         RC_ASSERT(run.book().check_invariants() == std::nullopt);
@@ -31,7 +31,7 @@ RC_GTEST_PROP(BookProperties, TheBookStaysSoundAfterEveryAction, ()) {
 // taken off by a self-match Decrement, or still rests in the book.
 RC_GTEST_PROP(BookProperties, EveryOrdersQuantityIsAccountedFor, ()) {
     const auto actions = *any_actions();
-    RandomRun run;
+    RandomRun run{*any_venue()};
     for (const Action& action : actions) {
         run.perform(action);
         for (const auto& [id, account] : run.accounts()) {
@@ -43,13 +43,14 @@ RC_GTEST_PROP(BookProperties, EveryOrdersQuantityIsAccountedFor, ()) {
     }
 }
 
-// Price-time priority: the best price trades first, and at one price the order longest in line.
-RC_GTEST_PROP(BookProperties, TheFirstOrderInLineAlwaysTradesFirst, ()) {
+// The best price always trades first. At one price, time priority gives everything to the order
+// longest in line; pro-rata gives each order its share by size.
+RC_GTEST_PROP(BookProperties, EveryTradeFollowsTheMatchRule, ()) {
     const auto actions = *any_actions();
-    RandomRun run;
+    RandomRun run{*any_venue()};
     for (const Action& action : actions) {
         run.perform(action);
-        RC_ASSERT(run.traded_in_turn());
+        RC_ASSERT(run.traded_by_the_rule());
     }
 }
 
@@ -57,7 +58,7 @@ RC_GTEST_PROP(BookProperties, TheFirstOrderInLineAlwaysTradesFirst, ()) {
 // book holds too little to fill it.
 RC_GTEST_PROP(BookProperties, AnOrderGivesUpOnlyWhenItMust, ()) {
     const auto actions = *any_actions();
-    RandomRun run;
+    RandomRun run{*any_venue()};
     for (const Action& action : actions) {
         run.perform(action);
         RC_ASSERT(run.gave_up_rightly());
@@ -68,7 +69,7 @@ RC_GTEST_PROP(BookProperties, AnOrderGivesUpOnlyWhenItMust, ()) {
 // its mode says.
 RC_GTEST_PROP(BookProperties, SelfMatchPreventionDoesWhatWasAsked, ()) {
     const auto actions = *any_actions();
-    RandomRun run;
+    RandomRun run{*any_venue()};
     for (const Action& action : actions) {
         run.perform(action);
         RC_ASSERT(run.self_match_rightly());
@@ -79,7 +80,7 @@ RC_GTEST_PROP(BookProperties, SelfMatchPreventionDoesWhatWasAsked, ()) {
 // side in priority order.
 RC_GTEST_PROP(BookProperties, OrdersExpireExactlyWhenTheirTimeIsOver, ()) {
     const auto actions = *any_actions();
-    RandomRun run;
+    RandomRun run{*any_venue()};
     for (const Action& action : actions) {
         run.perform(action);
         RC_ASSERT(run.expired_rightly());
@@ -89,7 +90,7 @@ RC_GTEST_PROP(BookProperties, OrdersExpireExactlyWhenTheirTimeIsOver, ()) {
 // A request with a mistake in it is refused for that mistake, with one event, and changes nothing.
 RC_GTEST_PROP(BookProperties, ARefusedRequestChangesNothing, ()) {
     const auto actions = *any_actions();
-    RandomRun run;
+    RandomRun run{*any_venue()};
     for (const Action& action : actions) {
         run.perform(action);
         RC_ASSERT(run.refused_rightly());
@@ -100,8 +101,9 @@ RC_GTEST_PROP(BookProperties, ARefusedRequestChangesNothing, ()) {
 // happens to be laid out in memory.
 RC_GTEST_PROP(BookProperties, TheSameActionsGiveTheSameEvents, ()) {
     const auto actions = *any_actions();
-    RandomRun first;
-    RandomRun second{1009};
+    const Venue venue = *any_venue();
+    RandomRun first{venue};
+    RandomRun second{venue, 1009};
     for (const Action& action : actions) {
         first.perform(action);
         second.perform(action);
@@ -113,7 +115,7 @@ RC_GTEST_PROP(BookProperties, TheSameActionsGiveTheSameEvents, ()) {
 // Events are numbered 1, 2, 3, ... with no gap and no repeat, so a listener notices a lost one.
 RC_GTEST_PROP(BookProperties, EveryEventHasTheNextNumber, ()) {
     const auto actions = *any_actions();
-    RandomRun run;
+    RandomRun run{*any_venue()};
     for (const Action& action : actions) run.perform(action);
 
     int expected = 1;
@@ -128,7 +130,7 @@ RC_GTEST_PROP(BookProperties, EveryEventHasTheNextNumber, ()) {
 // before what it did to the resting order, and resting or ending last.
 RC_GTEST_PROP(BookProperties, TheEventsOfOneCallTellTheStoryInOrder, ()) {
     const auto actions = *any_actions();
-    RandomRun run;
+    RandomRun run{*any_venue()};
     for (const Action& action : actions) {
         const std::size_t before = run.events().size();
         run.perform(action);
@@ -139,7 +141,7 @@ RC_GTEST_PROP(BookProperties, TheEventsOfOneCallTellTheStoryInOrder, ()) {
 // Only the final event of a call says so, so a listener knows when the book is settled again.
 RC_GTEST_PROP(BookProperties, OnlyTheFinalEventOfACallIsLast, ()) {
     const auto actions = *any_actions();
-    RandomRun run;
+    RandomRun run{*any_venue()};
     for (const Action& action : actions) {
         const std::size_t before = run.events().size();
         run.perform(action);
