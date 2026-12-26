@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <ostream>
@@ -161,7 +162,8 @@ public:
     // Gives the message to both books. False if the real one gave a wrong result.
     bool receive(const Message& message) {
         ++number_;
-        trade_expected_ = std::nullopt;
+        events_before_ = recorder_.events.size();
+        events_expected_.clear();
         // A message about an order needs one: with an empty book it names an unknown id.
         const bool known = !message.wrong_id && expected_.size() > 0;
         const OrderId id = known ? expected_.at(message.pick % expected_.size()).id
@@ -177,6 +179,7 @@ public:
             case Message::Kind::Clear: {
                 const std::size_t count = expected_.size();
                 expected_.clear();
+                expect_event(BookCleared{.seq = SeqNum{0}, .last = true});
                 return book_.apply_clear() == count;
             }
         }
@@ -192,8 +195,12 @@ public:
     int ids_used_again() const { return ids_used_again_; }
     // How many messages named an order that was gone.
     int late_messages() const { return late_messages_; }
-    // The trade the last message should have caused, without its sequence number.
-    const std::optional<Trade>& trade_expected() const { return trade_expected_; }
+    // The events the last message sent, and those it should have sent.
+    std::vector<BookEvent> last_events() const {
+        return {recorder_.events.begin() + static_cast<std::ptrdiff_t>(events_before_),
+                recorder_.events.end()};
+    }
+    const std::vector<BookEvent>& events_expected() const { return events_expected_; }
 
 private:
     template <typename Result>
@@ -214,10 +221,42 @@ private:
         return gone[message.pick % gone.size()];
     }
 
+    // The next event the message should send. Its sequence number follows the one before it.
+    template <typename Event>
+    void expect_event(Event event) {
+        const std::size_t before = events_before_ + events_expected_.size();
+        event.seq = SeqNum{static_cast<std::int64_t>(before) + 1};
+        events_expected_.push_back(event);
+    }
+
+    void expect_refusal(Operation operation, OrderId id, RejectReason reason) {
+        expect_event(OrderRejected{.seq = SeqNum{0}, .operation = operation, .id = id,
+                                   .reason = reason, .last = true});
+    }
+
+    void expect_added(OrderId id, Side side, Price price, Qty qty) {
+        expect_event(OrderAdded{.seq = SeqNum{0}, .id = id, .side = side, .price = price,
+                                .open_qty = qty, .last = true});
+    }
+
+    // The order leaves as it was: at its own price, with all that was still open.
+    void expect_removed(const SimpleBook::Resting& order, RemoveReason reason, bool last) {
+        expect_event(OrderRemoved{.seq = SeqNum{0}, .id = order.row.id, .side = order.side,
+                                  .price = order.row.price, .open_qty = order.row.open_qty,
+                                  .reason = reason, .last = last});
+    }
+
+    void expect_reduced(const SimpleBook::Resting& order, Qty by, ReduceReason reason) {
+        expect_event(OrderReduced{.seq = SeqNum{0}, .id = order.row.id, .side = order.side,
+                                  .price = order.row.price, .open_qty = order.row.open_qty - by,
+                                  .by = by, .reason = reason, .last = true});
+    }
+
     // Puts an order in the simple book.
     void expect_order(Side side, OrderId id, Price price, Qty qty) {
         used_ids_.insert(id);
         expected_.add(side, id, price, qty, now(), number_);
+        expect_added(id, side, price, qty);
     }
 
     bool add(const Message& message) {
@@ -235,6 +274,7 @@ private:
         }
         const ApplyAddResult actual =
             counted(book_.apply_add(id, message.side, price, qty, now()));
+        if (result != ApplyAddResult::Accepted) expect_refusal(Operation::ApplyAdd, id, actual);
         // An id that is used and a quantity of zero: either is a right reason to refuse.
         if (used && qty == Qty{0}) {
             return actual == ApplyAddResult::DuplicateOrderId ||
@@ -244,7 +284,10 @@ private:
     }
 
     bool cancel(OrderId id) {
-        const bool known = expected_.find(id) != nullptr;
+        const SimpleBook::Resting* order = expected_.find(id);
+        const bool known = (order != nullptr);
+        if (known) expect_removed(*order, RemoveReason::Cancelled, true);
+        else expect_refusal(Operation::ApplyCancel, id, ApplyCancelResult::UnknownOrderId);
         expected_.remove(id);
         return counted(book_.apply_cancel(id)) ==
                (known ? ApplyCancelResult::Cancelled : ApplyCancelResult::UnknownOrderId);
@@ -262,11 +305,18 @@ private:
         } else {
             // Only the same price with no more quantity keeps its place and its time.
             if (price != order->row.price || qty > order->row.open_qty) {
+                expect_removed(*order, RemoveReason::Modified, false);
+                expect_added(id, order->side, price, qty);
                 order->in_line_since = number_;
                 order->row.arrival_time = now();
+            } else if (qty < order->row.open_qty) {
+                expect_reduced(*order, order->row.open_qty - qty, ReduceReason::Modified);
             }
             order->row.price = price;
             order->row.open_qty = qty;
+        }
+        if (result != ApplyModifyResult::Modified) {
+            expect_refusal(Operation::ApplyModify, id, result);
         }
         return counted(book_.apply_modify(id, price, qty, now())) == result;
     }
@@ -279,12 +329,15 @@ private:
         } else if (by == Qty{0}) {
             result = ApplyReduceResult::ZeroQuantity;
         } else if (by < order->row.open_qty) {
+            expect_reduced(*order, by, ReduceReason::Reduced);
             order->row.open_qty -= by;
         } else {
             result = by == order->row.open_qty ? ApplyReduceResult::Removed
                                                : ApplyReduceResult::OverReduced;
+            expect_removed(*order, RemoveReason::Reduced, true);
             expected_.remove(id);
         }
+        if (events_expected_.empty()) expect_refusal(Operation::ApplyReduce, id, result);
         return counted(book_.apply_reduce(id, by)) == result;
     }
 
@@ -305,10 +358,12 @@ private:
             result = ApplyReplaceResult::DuplicateOrderId;
         } else {
             const Side side = order->side;
+            expect_removed(*order, RemoveReason::Replaced, false);
             if (is_gone(new_id)) ++ids_used_again_;
             expected_.remove(id);
             expect_order(side, new_id, price, qty);
         }
+        if (events_expected_.empty()) expect_refusal(Operation::ApplyReplace, id, result);
         return counted(book_.apply_replace(id, new_id, price, qty, now())) == result;
     }
 
@@ -326,22 +381,25 @@ private:
         } else {
             const Qty filled = std::min(fill, order->row.open_qty);
             if (message.printable) {
-                trade_expected_ =
+                expect_event(
                     Trade{.seq = SeqNum{0}, .trade_id = TradeId{number_}, .maker_id = id,
                           .taker_id = no_order_id, .price = price.value_or(order->row.price),
                           .qty = filled,
                           .aggressor = order->side == Side::Buy ? Side::Sell : Side::Buy,
-                          .last = false};
+                          .last = false});
             }
             if (fill < order->row.open_qty) {
+                expect_reduced(*order, fill, ReduceReason::Filled);
                 order->row.open_qty -= fill;
                 order->row.executed_qty += fill;
             } else {
                 result = fill == order->row.open_qty ? ApplyExecuteResult::Filled
                                                      : ApplyExecuteResult::Overfilled;
+                expect_removed(*order, RemoveReason::Filled, true);
                 expected_.remove(id);
             }
         }
+        if (events_expected_.empty()) expect_refusal(Operation::ApplyExecute, id, result);
         return counted(book_.apply_execute(id, fill, TradeId{number_}, price,
                                            message.printable)) == result;
     }
@@ -360,7 +418,8 @@ private:
     std::map<RejectReason, int> results_;
     int ids_used_again_{0};
     int late_messages_{0};
-    std::optional<Trade> trade_expected_;
+    std::size_t events_before_{0};
+    std::vector<BookEvent> events_expected_;
     int number_{0};   // the message's place in the list: usually a new order's id, and its time
 };
 

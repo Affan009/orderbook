@@ -41,23 +41,14 @@ RC_GTEST_PROP(FeedProperties, TheBookAnswersRightly, ()) {
     }
 }
 
-// A trade is sent when the feed reports a printable execution, and never otherwise.
-RC_GTEST_PROP(FeedProperties, OnlyAPrintableExecutionSendsATrade, ()) {
+// Every message sends exactly the events that tell what it did, and a message that changes nothing
+// sends none. So a trade is sent when the feed reports a printable execution, and never otherwise.
+RC_GTEST_PROP(FeedProperties, EveryEventSaysWhatHappened, ()) {
     const auto messages = *any_messages();
     FeedRun run;
     for (const Message& message : messages) {
-        const std::size_t before = run.events().size();
         run.receive(message);
-
-        std::vector<Trade> trades;
-        for (std::size_t i = before; i < run.events().size(); ++i) {
-            if (const auto* trade = std::get_if<Trade>(&run.events()[i])) trades.push_back(*trade);
-        }
-        RC_ASSERT(trades.size() == (run.trade_expected().has_value() ? 1u : 0u));
-        if (!trades.empty()) {
-            trades.front().seq = SeqNum{0};   // numbering has its own test
-            RC_ASSERT(trades.front() == *run.trade_expected());
-        }
+        RC_ASSERT(run.last_events() == run.events_expected());
     }
 }
 

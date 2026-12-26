@@ -238,7 +238,7 @@ inline std::ostream& operator<<(std::ostream& os, const Venue& venue) {
 inline rc::Gen<Venue> any_venue() {
     return rc::gen::construct<Venue>(
         rc::gen::element(MatchRule::Fifo, MatchRule::ProRata),
-        rc::gen::inRange(1, 5),
+        rc::gen::element(1, 2, 4, 10),
         rc::gen::weightedElement<std::optional<std::int64_t>>(
             {{4, std::nullopt},
              {2, 0},
@@ -549,13 +549,16 @@ private:
         const BookSnapshot before = book_.snapshot();
         const std::size_t events_before = recorder_.events.size();
         const auto refuse_submit = [&](SubmitResult reason) {
-            expect_refusal(book_.submit_order(submit), reason, before, events_before);
+            expect_refusal(book_.submit_order(submit), reason, Operation::Submit, submit.id, before,
+                           events_before);
         };
         const auto refuse_modify = [&](ModifyResult reason) {
-            expect_refusal(book_.modify_order(modify), reason, before, events_before);
+            expect_refusal(book_.modify_order(modify), reason, Operation::Modify, modify.id, before,
+                           events_before);
         };
         const auto refuse_cancel = [&](CancelResult reason) {
-            expect_refusal(book_.cancel_order(cancel), reason, before, events_before);
+            expect_refusal(book_.cancel_order(cancel), reason, Operation::Cancel, cancel.id, before,
+                           events_before);
         };
 
         // An order that is gone is as unknown as one that never was, also to its own firm.
@@ -636,15 +639,17 @@ private:
         }
     }
 
-    // A refused request sends exactly one event, which names the reason, and changes nothing.
+    // A refused request sends exactly one event, which names the request and the reason, and
+    // changes nothing.
     template <typename Result>
-    void expect_refusal(Result result, Result reason, const BookSnapshot& before,
-                        std::size_t events_before) {
+    void expect_refusal(Result result, Result reason, Operation operation, OrderId id,
+                        const BookSnapshot& before, std::size_t events_before) {
         ++results_[result];
         const auto* rejected = std::get_if<OrderRejected>(&recorder_.events.back());
         const bool one_event = (recorder_.events.size() == events_before + 1);
         if (result != reason || !one_event || rejected == nullptr ||
-            rejected->reason != RejectReason{reason} || !(book_.snapshot() == before)) {
+            rejected->reason != RejectReason{reason} || rejected->operation != operation ||
+            rejected->id != id || !(book_.snapshot() == before)) {
             refused_rightly_ = false;
         }
     }
@@ -795,8 +800,10 @@ private:
             stopped_by_self_match != must_stop_for_self_match(taker)) {
             self_match_rightly_ = false;
         }
-        if (!stopped_by_self_match && ended.unfilled_qty > Qty{0} &&
-            (!must_give_up(taker) || ended.reason != reason_to_give_up(taker))) {
+        const bool gives_up = (ended.unfilled_qty > Qty{0});
+        const EndReason reason = gives_up ? reason_to_give_up(taker) : EndReason::Filled;
+        if (!stopped_by_self_match &&
+            (ended.reason != reason || (gives_up && !must_give_up(taker)))) {
             gave_up_rightly_ = false;
         }
         taker.cancelled += ended.unfilled_qty;
