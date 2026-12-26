@@ -17,14 +17,21 @@
       "name": "asan",
       "inherits": "base",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "ORDERBOOK_SANITIZE": "ON" }
+    },
+    {
+      "name": "release-sanitized",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "ORDERBOOK_SANITIZE": "ON" }
     }
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "release" },
-    { "name": "asan", "configurePreset": "asan" }
+    { "name": "asan", "configurePreset": "asan" },
+    { "name": "release-sanitized", "configurePreset": "release-sanitized" }
   ],
   "testPresets": [
     { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } },
-    { "name": "asan", "configurePreset": "asan", "output": { "outputOnFailure": true } }
+    { "name": "asan", "configurePreset": "asan", "output": { "outputOnFailure": true } },
+    { "name": "release-sanitized", "configurePreset": "release-sanitized", "output": { "outputOnFailure": true } }
   ]
 }
