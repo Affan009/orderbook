@@ -111,4 +111,8 @@ target_compile_options(orderbook_property_tests PRIVATE -Wall -Wextra -Wpedantic
 include(GoogleTest)
 gtest_discover_tests(orderbook_core_tests)
 gtest_discover_tests(orderbook_book_tests)
-gtest_discover_tests(orderbook_property_tests)
+# 1000 random lists for each test instead of RapidCheck's 100: with 100, rare mistakes were caught in
+# only about half the runs.
+gtest_discover_tests(orderbook_property_tests PROPERTIES
+    ENVIRONMENT "RC_PARAMS=max_success=1000"
+)
