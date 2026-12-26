@@ -9,6 +9,7 @@
 #include <map>
 #include <optional>
 #include <ostream>
+#include <set>
 #include <vector>
 
 #include <rapidcheck.h>
@@ -34,11 +35,15 @@ struct Message {
     bool wrong_id;
     bool used_new_id;   // a replace whose new id is already in the book, perhaps the old one itself
     bool printable;
+    // A new order takes the id of one that is gone, and a wrong id is that of one that is gone.
+    // With none gone yet: an id never used.
+    bool gone_id;
 };
 
 inline std::ostream& operator<<(std::ostream& os, const Message& message) {
     const auto resting = [&]() -> std::ostream& {
-        return message.wrong_id ? os << " unknown id" : os << " resting #" << message.pick;
+        if (!message.wrong_id) return os << " resting #" << message.pick;
+        return os << (message.gone_id ? " gone id" : " unknown id");
     };
     const auto new_terms = [&]() -> std::ostream& {
         os << " to " << message.qty << " @ ";
@@ -48,13 +53,15 @@ inline std::ostream& operator<<(std::ostream& os, const Message& message) {
         case Message::Kind::Add:
             os << (message.side == Side::Buy ? "add buy " : "add sell ") << message.qty << " @ "
                << message.price;
-            return message.wrong_id ? os << " with a used id" : os;
+            if (message.wrong_id) return os << " with a used id";
+            return message.gone_id ? os << " with a gone id" : os;
         case Message::Kind::Cancel: os << "cancel"; return resting();
         case Message::Kind::Modify: os << "modify"; resting(); return new_terms();
         case Message::Kind::Reduce: os << "reduce"; return resting() << " by " << message.qty;
         case Message::Kind::Replace:
             os << "replace"; resting(); new_terms();
-            return message.used_new_id ? os << " with a used id" : os;
+            if (message.used_new_id) return os << " with a used id";
+            return message.gone_id ? os << " with a gone id" : os;
         case Message::Kind::Execute:
             os << "execute";
             return resting() << " for " << message.qty
@@ -81,7 +88,8 @@ inline rc::Gen<Message> any_message(std::size_t others) {
         rc::gen::inRange<std::size_t>(0, 50),
         rc::gen::weightedElement<bool>({{9, false}, {1, true}}),
         rc::gen::weightedElement<bool>({{3, false}, {1, true}}),
-        rc::gen::arbitrary<bool>());
+        rc::gen::arbitrary<bool>(),
+        rc::gen::weightedElement<bool>({{3, false}, {1, true}}));
 }
 
 // Three lists in four are short, up to a hundred messages. The others have up to eight hundred and
@@ -119,6 +127,10 @@ public:
         std::erase_if(orders_, [id](const Resting& r) { return r.row.id == id; });
     }
 
+    bool holds(OrderId id) const {
+        return std::ranges::any_of(orders_, [id](const Resting& r) { return r.row.id == id; });
+    }
+
     void clear() { orders_.clear(); }
     std::size_t size() const { return orders_.size(); }
     const OrderRow& at(std::size_t i) const { return orders_[i].row; }
@@ -153,7 +165,8 @@ public:
         // A message about an order needs one: with an empty book it names an unknown id.
         const bool known = !message.wrong_id && expected_.size() > 0;
         const OrderId id = known ? expected_.at(message.pick % expected_.size()).id
-                                 : OrderId{1'000'000};
+                                 : gone_id_or(OrderId{1'000'000}, message);
+        if (is_gone(id)) ++late_messages_;
         switch (message.kind) {
             case Message::Kind::Add: return add(message);
             case Message::Kind::Cancel: return cancel(id);
@@ -175,6 +188,10 @@ public:
     const std::vector<BookEvent>& events() const { return recorder_.events; }
     // How often each result came back; RejectReason can hold the result of any call.
     const std::map<RejectReason, int>& results() const { return results_; }
+    // How many new orders took the id of one that was gone.
+    int ids_used_again() const { return ids_used_again_; }
+    // How many messages named an order that was gone.
+    int late_messages() const { return late_messages_; }
     // The trade the last message should have caused, without its sequence number.
     const std::optional<Trade>& trade_expected() const { return trade_expected_; }
 
@@ -185,17 +202,36 @@ private:
         return result;
     }
 
+    bool is_gone(OrderId id) const { return used_ids_.contains(id) && !expected_.holds(id); }
+
+    // The id of an order that is gone, or `other` when none is or the message does not ask for it.
+    OrderId gone_id_or(OrderId other, const Message& message) const {
+        std::vector<OrderId> gone;
+        for (const OrderId id : used_ids_) {
+            if (is_gone(id)) gone.push_back(id);
+        }
+        if (!message.gone_id || gone.empty()) return other;
+        return gone[message.pick % gone.size()];
+    }
+
+    // Puts an order in the simple book.
+    void expect_order(Side side, OrderId id, Price price, Qty qty) {
+        used_ids_.insert(id);
+        expected_.add(side, id, price, qty, now(), number_);
+    }
+
     bool add(const Message& message) {
         const bool used = message.wrong_id && expected_.size() > 0;
         const OrderId id = used ? expected_.at(message.pick % expected_.size()).id
-                                : OrderId{number_};
+                                : gone_id_or(OrderId{number_}, message);
         const Price price{message.price};
         const Qty qty{message.qty};
         ApplyAddResult result = ApplyAddResult::Accepted;
         if (used) result = ApplyAddResult::DuplicateOrderId;
         if (qty == Qty{0}) result = ApplyAddResult::ZeroQuantity;
         if (result == ApplyAddResult::Accepted) {
-            expected_.add(message.side, id, price, qty, now(), number_);
+            if (is_gone(id)) ++ids_used_again_;
+            expect_order(message.side, id, price, qty);
         }
         const ApplyAddResult actual =
             counted(book_.apply_add(id, message.side, price, qty, now()));
@@ -254,7 +290,7 @@ private:
 
     bool replace(OrderId id, const Message& message) {
         const SimpleBook::Resting* order = expected_.find(id);
-        OrderId new_id{number_};
+        OrderId new_id = gone_id_or(OrderId{number_}, message);
         if (message.used_new_id && expected_.size() > 0) {
             new_id = expected_.at(static_cast<std::size_t>(message.price) % expected_.size()).id;
         }
@@ -269,8 +305,9 @@ private:
             result = ApplyReplaceResult::DuplicateOrderId;
         } else {
             const Side side = order->side;
+            if (is_gone(new_id)) ++ids_used_again_;
             expected_.remove(id);
-            expected_.add(side, new_id, price, qty, now(), number_);
+            expect_order(side, new_id, price, qty);
         }
         return counted(book_.apply_replace(id, new_id, price, qty, now())) == result;
     }
@@ -319,9 +356,12 @@ private:
     test_utils::RecordingListener recorder_;
     OrderBook book_{recorder_};
     SimpleBook expected_;
+    std::set<OrderId> used_ids_;   // of every order that ever rested
     std::map<RejectReason, int> results_;
+    int ids_used_again_{0};
+    int late_messages_{0};
     std::optional<Trade> trade_expected_;
-    int number_{0};   // the message's place in the list: a new order's id, and its time
+    int number_{0};   // the message's place in the list: usually a new order's id, and its time
 };
 
 } // namespace feed_run

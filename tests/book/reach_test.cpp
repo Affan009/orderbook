@@ -36,6 +36,8 @@ struct Reached {
     std::size_t longest_queue{0};
     std::size_t most_levels{0};
     int most_trades_in_a_call{0};
+    int ids_used_again{0};
+    int late_requests{0};
 
     template <typename Run>
     void count_list(const Run& run) {
@@ -100,6 +102,8 @@ TEST(RandomLists, ReachEveryCaseOfTheTraderCalls) {
             reached.look_at(run.book());
         }
         reached.count_list(run);
+        reached.ids_used_again += run.ids_used_again();
+        reached.late_requests += run.late_requests();
     }
 
     expect_every(reached, SubmitResult::InvalidOwnerId, "SubmitResult");
@@ -119,6 +123,8 @@ TEST(RandomLists, ReachEveryCaseOfTheTraderCalls) {
     expect_often(reached.ended, EndReason::ProtectionLimit, "ended: ProtectionLimit");
     expect_often(reached.ended, EndReason::SelfMatch, "ended: SelfMatch");
 
+    EXPECT_GE(reached.ids_used_again, often_enough);
+    EXPECT_GE(reached.late_requests, often_enough);
     EXPECT_GE(reached.most_orders, 40u);
     EXPECT_GE(reached.longest_queue, 8u);
     EXPECT_GE(reached.most_levels, 8u);
@@ -135,6 +141,8 @@ TEST(RandomLists, ReachEveryCaseOfTheFeedCalls) {
             reached.look_at(run.book());
         }
         reached.count_list(run);
+        reached.ids_used_again += run.ids_used_again();
+        reached.late_requests += run.late_messages();
     }
 
     expect_every(reached, ApplyAddResult::ZeroQuantity, "ApplyAddResult",
@@ -146,6 +154,8 @@ TEST(RandomLists, ReachEveryCaseOfTheFeedCalls) {
                  {ApplyReplaceResult::InvalidOrderId});
     expect_every(reached, ApplyExecuteResult::ZeroQuantity, "ApplyExecuteResult");
 
+    EXPECT_GE(reached.ids_used_again, often_enough);
+    EXPECT_GE(reached.late_requests, often_enough);
     EXPECT_GE(reached.most_orders, 40u);
     EXPECT_GE(reached.longest_queue, 8u);
 }

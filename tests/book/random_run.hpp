@@ -73,6 +73,9 @@ struct Action {
     std::optional<SelfMatchMode> self_match;
     int days;           // a GTD order's days after today
     Mistake mistake;
+    // A new order takes the id of one that is gone, and a request about an unknown order names one
+    // that is gone, as when a cancel comes too late. With none gone yet: an id never used.
+    bool gone_id;
 };
 
 inline const char* name_of(SelfMatchMode mode) {
@@ -100,7 +103,8 @@ inline std::ostream& operator<<(std::ostream& os, const Action& action) {
     if (action.kind == Action::Kind::EndOfDay) return os << "end of day";
     if (action.kind == Action::Kind::Clear) return os << "clear";
     if (action.kind == Action::Kind::Mistake) {
-        return os << "mistake (" << name_of(action.mistake) << "), resting #" << action.pick;
+        return os << "mistake (" << name_of(action.mistake) << "), "
+                  << (action.gone_id ? "gone #" : "resting #") << action.pick;
     }
     if (action.kind == Action::Kind::Modify) {
         os << "modify resting #" << action.pick << " to " << action.qty;
@@ -119,6 +123,7 @@ inline std::ostream& operator<<(std::ostream& os, const Action& action) {
         if (action.style == Style::Gtd) os << " GTD +" << action.days;
         if (action.style == Style::Ioc) os << " IOC";
         if (action.style == Style::Fok) os << " FOK";
+        if (action.gone_id) os << " with the id of gone #" << action.pick;
     }
     return print_self_match(os, action);
 }
@@ -156,7 +161,8 @@ inline rc::Gen<Action> any_action() {
              {1, SelfMatchMode::Decrement}}),
         rc::gen::inRange(0, 4),
         rc::gen::map(rc::gen::inRange(0, static_cast<int>(Mistake::Count)),
-                     [](int number) { return static_cast<Mistake>(number); }));
+                     [](int number) { return static_cast<Mistake>(number); }),
+        rc::gen::weightedElement<bool>({{3, false}, {1, true}}));
 }
 
 // For a book that fills up: seven times in eight, a buy is priced below every sell, and the end of
@@ -315,7 +321,7 @@ public:
             case Action::Kind::Cancel: if (order != nullptr) cancel(*order); break;
             case Action::Kind::EndOfDay: end_of_day(); break;
             case Action::Kind::Clear: clear(); break;
-            case Action::Kind::Mistake: make_mistake(action.mistake, order); break;
+            case Action::Kind::Mistake: make_mistake(action, order); break;
         }
         read_new_events();
         // Pro-rata: every order that was due a share got it.
@@ -328,6 +334,10 @@ public:
     const std::vector<BookEvent>& events() const { return recorder_.events; }
     // How often each result came back; RejectReason can hold the result of any call.
     const std::map<RejectReason, int>& results() const { return results_; }
+    // How many new orders took the id of one that was gone.
+    int ids_used_again() const { return ids_used_again_; }
+    // How many requests named an order that was gone.
+    int late_requests() const { return late_requests_; }
 
     // The book as the trader's requests and the trades so far say it must be.
     BookSnapshot expected_book() const {
@@ -357,8 +367,19 @@ public:
     bool returned_what_happened() const { return returned_what_happened_; }
 
 private:
+    // The id of an order that is gone, or a new one when none is or the action does not ask for it.
+    OrderId gone_or_new_id(const Action& action) const {
+        std::vector<OrderId> gone;
+        for (const auto& [id, account] : accounts_) {
+            if (account.open() == Qty{0}) gone.push_back(id);
+        }
+        if (!action.gone_id || gone.empty()) return OrderId{number_};
+        return gone[action.pick % gone.size()];
+    }
+
     void submit(const Action& action) {
-        const OrderId id{number_};
+        const OrderId id = gone_or_new_id(action);
+        if (accounts_.contains(id)) ++ids_used_again_;
         const bool is_market = (action.style == Style::Market);
         TimeInForce time_in_force = TimeInForce::GFD;
         if (action.style == Style::Gtc) time_in_force = TimeInForce::GTC;
@@ -514,7 +535,7 @@ private:
     }
 
     // Sends a request that is right except for one thing. Some mistakes need a resting order.
-    void make_mistake(Mistake mistake, const OrderRow* resting) {
+    void make_mistake(const Action& action, const OrderRow* resting) {
         OrderRequest submit{.id = OrderId{number_}, .owner = OwnerId{1}, .side = Side::Buy,
                             .price = Price{105}, .total_qty = Qty{10}, .arrival_time = now()};
         ModifyRequest modify{.id = OrderId{number_}, .owner = OwnerId{1}, .price = Price{105},
@@ -537,7 +558,12 @@ private:
             expect_refusal(book_.cancel_order(cancel), reason, before, events_before);
         };
 
-        switch (mistake) {
+        // An order that is gone is as unknown as one that never was, also to its own firm.
+        const OrderId unknown = gone_or_new_id(action);
+        const auto gone = accounts_.find(unknown);
+        const OwnerId its_owner{gone == accounts_.end() ? 1 : gone->second.firm};
+
+        switch (action.mistake) {
             case Mistake::DuplicateId:
                 if (resting == nullptr) return;
                 submit.id = resting->id;
@@ -571,7 +597,9 @@ private:
                 submit.expire_date = date_of(today_);
                 return refuse_submit(SubmitResult::DateWithoutGtd);
             case Mistake::ModifyUnknownOrder:
-                modify.id = OrderId{number_};
+                modify.id = unknown;
+                modify.owner = its_owner;
+                if (gone != accounts_.end()) ++late_requests_;
                 return refuse_modify(ModifyResult::UnknownOrderId);
             case Mistake::ModifyOtherFirmsOrder:
                 if (resting == nullptr) return;
@@ -593,7 +621,9 @@ private:
                 modify.order_type = OrderType::Market;
                 return refuse_modify(ModifyResult::MarketWithPrice);
             case Mistake::CancelUnknownOrder:
-                cancel.id = OrderId{number_};
+                cancel.id = unknown;
+                cancel.owner = its_owner;
+                if (gone != accounts_.end()) ++late_requests_;
                 return refuse_cancel(CancelResult::UnknownOrderId);
             case Mistake::CancelOtherFirmsOrder:
                 if (resting == nullptr) return;
@@ -931,6 +961,8 @@ private:
     OrderBook book_;
     std::map<OrderId, Account> accounts_;
     std::map<RejectReason, int> results_;
+    int ids_used_again_{0};
+    int late_requests_{0};
     std::size_t events_read_{0};
     std::vector<Share> shares_due_;   // pro-rata: what the price being shared still owes
     bool traded_by_the_rule_{true};
@@ -945,7 +977,7 @@ private:
     std::optional<Price> price_before_modify_;
     OrderId taker_id_{no_order_id};   // the order last submitted or modified
     std::optional<std::size_t> self_match_event_;   // the last self-match cut's place in the events
-    int number_{0};   // the action's place in the list: a new order's id, and its time
+    int number_{0};   // the action's place in the list: usually a new order's id, and its time
     int today_{0};
 };
 
