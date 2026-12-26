@@ -127,6 +127,21 @@ RC_GTEST_PROP(BookProperties, EveryEventHasTheNextNumber, ()) {
     }
 }
 
+// Trades are numbered 1, 2, 3, ... with no gap and no repeat; the other events do not count.
+RC_GTEST_PROP(BookProperties, EveryTradeHasTheNextNumber, ()) {
+    const auto actions = *any_actions();
+    RandomRun run{*any_venue()};
+    for (const Action& action : actions) run.perform(action);
+
+    int expected = 1;
+    for (const BookEvent& event : run.events()) {
+        const auto* trade = std::get_if<Trade>(&event);
+        if (!trade) continue;              // not a trade: skip it
+        RC_ASSERT(trade->trade_id == TradeId{expected});
+        expected++;
+    }
+}
+
 // The events of one call tell what happened in the order it happened: accepted first, each trade
 // before what it did to the resting order, and resting or ending last.
 RC_GTEST_PROP(BookProperties, TheEventsOfOneCallTellTheStoryInOrder, ()) {
@@ -136,6 +151,27 @@ RC_GTEST_PROP(BookProperties, TheEventsOfOneCallTellTheStoryInOrder, ()) {
         const std::size_t before = run.events().size();
         run.perform(action);
         RC_ASSERT(tells_the_story(action, std::span{run.events()}.subspan(before)));
+    }
+}
+
+// Every event carries the right details: accepted and modified repeat the trader's request, a trade
+// names the incoming order's side, and each change names the order's own side, price and quantity.
+RC_GTEST_PROP(BookProperties, EveryEventSaysWhatHappened, ()) {
+    const auto actions = *any_actions();
+    RandomRun run{*any_venue()};
+    for (const Action& action : actions) {
+        run.perform(action);
+        RC_ASSERT(run.events_say_what_happened());
+    }
+}
+
+// The result of a submit or a modify is what became of the order.
+RC_GTEST_PROP(BookProperties, EveryCallReturnsWhatHappened, ()) {
+    const auto actions = *any_actions();
+    RandomRun run{*any_venue()};
+    for (const Action& action : actions) {
+        run.perform(action);
+        RC_ASSERT(run.returned_what_happened());
     }
 }
 

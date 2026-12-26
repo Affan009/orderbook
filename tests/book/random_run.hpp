@@ -213,6 +213,7 @@ struct Account {
     Qty traded{0};
     Qty cancelled{0};               // also: expired, or cleared with the whole book
     Qty self_match_cut{0};          // taken off by a Decrement, without a trade
+    bool used_up_by_cut{false};     // as a taker, a Decrement took the last of it
 
     Qty open() const { return total - traded - cancelled - self_match_cut; }
 };
@@ -278,6 +279,10 @@ public:
     bool expired_rightly() const { return expired_rightly_; }
     // Every request with a mistake so far was refused for that mistake and changed nothing.
     bool refused_rightly() const { return refused_rightly_; }
+    // Every event so far named the right side, price, quantity and request.
+    bool events_say_what_happened() const { return events_say_what_happened_; }
+    // Every submit and modify so far returned what became of the order.
+    bool returned_what_happened() const { return returned_what_happened_; }
 
 private:
     void submit(const Action& action) {
@@ -303,13 +308,29 @@ private:
         if (action.style == Style::Fok) time_in_force = TimeInForce::FOK;
         const MarketDate expire_date =
             action.style == Style::Gtd ? date_of(today_ + action.days) : no_market_date;
-        (void)book_.submit_order({.id = id, .owner = OwnerId{action.firm}, .side = action.side,
-                                  .order_type = is_market ? OrderType::Market : OrderType::Limit,
-                                  .price = price, .total_qty = Qty{action.qty},
-                                  .arrival_time = now(), .time_in_force = time_in_force,
-                                  .expire_date = expire_date,
-                                  .self_match = action.self_match,
-                                  .self_match_group = SelfMatchGroup(action.group)});
+        const OrderType order_type = is_market ? OrderType::Market : OrderType::Limit;
+        accepted_due_ = OrderAccepted{.seq = SeqNum{0}, .id = id, .price = price,
+                                      .total_qty = Qty{action.qty}, .arrival_time = now(),
+                                      .side = action.side, .order_type = order_type,
+                                      .time_in_force = time_in_force, .last = false,
+                                      .expire_date = expire_date};
+        const SubmitResult result = book_.submit_order(
+            {.id = id, .owner = OwnerId{action.firm}, .side = action.side,
+             .order_type = order_type, .price = price, .total_qty = Qty{action.qty},
+             .arrival_time = now(), .time_in_force = time_in_force, .expire_date = expire_date,
+             .self_match = action.self_match, .self_match_group = SelfMatchGroup(action.group)});
+        read_new_events();
+        if (result != submit_result(accounts_[id])) returned_what_happened_ = false;
+    }
+
+    // What became of a new order. A Decrement lowers what the order wants, so an order that trades
+    // all the rest is filled.
+    static SubmitResult submit_result(const Account& account) {
+        if (account.open() > Qty{0}) {
+            return account.traded > Qty{0} ? SubmitResult::PartiallyFilled : SubmitResult::Rested;
+        }
+        const bool stopped = account.cancelled > Qty{0} || account.used_up_by_cut;
+        return stopped ? SubmitResult::Cancelled : SubmitResult::Filled;
     }
 
     void modify(const OrderRow& order, const Action& action) {
@@ -318,22 +339,47 @@ private:
         std::optional<Price> price = action.keep_price ? account.price : Price{action.price};
         if (is_market) price = std::nullopt;
 
-        const Qty old_open = account.open();
+        const Account old = account;
         // A trader cannot take back what already traded, so the total never goes below it.
         // A new total also ends what a Decrement took off: only what traded counts against it.
         account.total = std::max(Qty{action.qty}, account.traded);
         account.self_match_cut = Qty{0};
         // Only the same price with no more quantity keeps its place in line.
-        if (price != account.price || account.open() > old_open) account.in_line_since = number_;
+        if (price != account.price || account.open() > old.open()) account.in_line_since = number_;
         account.price = is_market ? protection_limit(account.side) : price;
         account.is_market = is_market;
         account.self_match = mode_for(action);
         taker_id_ = order.id;
 
-        (void)book_.modify_order({.id = order.id, .owner = order.owner,
-                                  .order_type = is_market ? OrderType::Market : OrderType::Limit,
-                                  .price = price, .total_qty = Qty{action.qty},
-                                  .arrival_time = now(), .self_match = action.self_match});
+        const Account wanted = account;
+        const OrderType order_type = is_market ? OrderType::Market : OrderType::Limit;
+        price_before_modify_ = old.price;
+        modified_due_ = OrderModified{.seq = SeqNum{0}, .id = order.id, .price = price,
+                                      .open_qty = wanted.open(), .arrival_time = now(),
+                                      .side = account.side, .order_type = order_type,
+                                      .last = false};
+        const ModifyResult result = book_.modify_order(
+            {.id = order.id, .owner = order.owner, .order_type = order_type, .price = price,
+             .total_qty = Qty{action.qty}, .arrival_time = now(),
+             .self_match = action.self_match});
+        read_new_events();
+        if (result != modify_result(old, wanted, account)) returned_what_happened_ = false;
+    }
+
+    // What became of a modified order: as it was, as the trader wanted it, and as it is now.
+    static ModifyResult modify_result(const Account& old, const Account& wanted,
+                                      const Account& now) {
+        if (wanted.open() == Qty{0}) return ModifyResult::Cancelled;
+        if (wanted.in_line_since == old.in_line_since) {
+            return wanted.open() == old.open() ? ModifyResult::Unchanged
+                                               : ModifyResult::KeptPriority;
+        }
+        if (now.open() > Qty{0}) {
+            return now.traded > old.traded ? ModifyResult::PartiallyFilled
+                                           : ModifyResult::LostPriority;
+        }
+        const bool stopped = now.cancelled > Qty{0} || now.used_up_by_cut;
+        return stopped ? ModifyResult::Cancelled : ModifyResult::Filled;
     }
 
     void cancel(const OrderRow& order) {
@@ -529,7 +575,55 @@ private:
             } else if (std::holds_alternative<BookCleared>(event)) {
                 for (auto& [id, account] : accounts_) account.cancelled += account.open();
             }
+            if (!says_what_happened(event)) events_say_what_happened_ = false;
         }
+        // A request that was taken always says so.
+        if (accepted_due_.has_value() || modified_due_.has_value()) {
+            events_say_what_happened_ = false;
+        }
+    }
+
+    // Compares an event with the accounts, which already hold what it did. The other quantities are
+    // covered by the rule that every order's quantity is accounted for.
+    bool says_what_happened(const BookEvent& event) {
+        if (const auto* accepted = std::get_if<OrderAccepted>(&event)) {
+            return repeats_the_request(*accepted, accepted_due_);
+        }
+        if (const auto* modified = std::get_if<OrderModified>(&event)) {
+            return repeats_the_request(*modified, modified_due_);
+        }
+        if (const auto* trade = std::get_if<Trade>(&event)) {
+            return trade->taker_id == taker_id_ && trade->aggressor == accounts_[taker_id_].side;
+        }
+        if (const auto* added = std::get_if<OrderAdded>(&event)) {
+            const Account& account = accounts_[added->id];
+            return added->side == account.side && added->price == account.price &&
+                   added->open_qty == account.open();
+        }
+        if (const auto* reduced = std::get_if<OrderReduced>(&event)) {
+            const Account& account = accounts_[reduced->id];
+            return reduced->side == account.side && reduced->price == account.price &&
+                   reduced->open_qty == account.open();
+        }
+        if (const auto* removed = std::get_if<OrderRemoved>(&event)) {
+            const Account& account = accounts_[removed->id];
+            // A modify takes the order from its old price; the account already has the new one.
+            const bool by_modify = (removed->reason == RemoveReason::Modified);
+            return removed->side == account.side &&
+                   removed->price == (by_modify ? price_before_modify_ : account.price);
+        }
+        return true;
+    }
+
+    // Is this the event that was due, field for field? `seq` and `last` have their own rules.
+    template <typename Event>
+    static bool repeats_the_request(const Event& event, std::optional<Event>& due) {
+        if (!due.has_value()) return false;
+        Event expected = *due;
+        expected.seq = event.seq;
+        expected.last = event.last;
+        due.reset();
+        return event == expected;
     }
 
     // The book took `qty` off a resting order because the taker met its own firm's.
@@ -549,6 +643,7 @@ private:
         if (taker.self_match == SelfMatchMode::Decrement) {
             maker.self_match_cut += qty;
             taker.self_match_cut += qty;
+            taker.used_up_by_cut = (taker.open() == Qty{0});
         } else {
             maker.cancelled += qty;
         }
@@ -732,6 +827,11 @@ private:
     bool self_match_rightly_{true};
     bool expired_rightly_{true};
     bool refused_rightly_{true};
+    bool events_say_what_happened_{true};
+    bool returned_what_happened_{true};
+    std::optional<OrderAccepted> accepted_due_;   // what the next one must say; empty once it came
+    std::optional<OrderModified> modified_due_;
+    std::optional<Price> price_before_modify_;
     OrderId taker_id_{no_order_id};   // the order last submitted or modified
     std::optional<std::size_t> self_match_event_;   // the last self-match cut's place in the events
     int number_{0};   // the action's place in the list: a new order's id, and the time
