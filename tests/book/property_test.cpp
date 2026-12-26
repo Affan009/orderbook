@@ -44,6 +44,17 @@ RC_GTEST_PROP(BookProperties, EveryOrdersQuantityIsAccountedFor, ()) {
     }
 }
 
+// Every resting order is as its trader asked, in every detail the book stores and in its place in
+// line: a modify or a trade changes only what it should.
+RC_GTEST_PROP(BookProperties, EveryRestingOrderIsAsItsTraderAsked, ()) {
+    const auto actions = *any_actions();
+    RandomRun run{*any_venue()};
+    for (const Action& action : actions) {
+        run.perform(action);
+        RC_ASSERT(run.book().snapshot() == run.expected_book());
+    }
+}
+
 // The best price always trades first. At one price, time priority gives everything to the order
 // longest in line; pro-rata gives each order its share by size.
 RC_GTEST_PROP(BookProperties, EveryTradeFollowsTheMatchRule, ()) {

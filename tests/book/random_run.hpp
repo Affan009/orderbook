@@ -204,6 +204,7 @@ struct Account {
     std::optional<Price> price;
     bool is_market{false};
     bool all_or_nothing{false};     // FOK
+    TimeInForce time_in_force{TimeInForce::GTC};
     std::optional<int> last_day{};  // the last day it may rest; empty: until it is cancelled
     int in_line_since{0};           // the number of the action that gave it its place in line
     int firm{0};
@@ -269,6 +270,18 @@ public:
     const std::map<OrderId, Account>& accounts() const { return accounts_; }
     const std::vector<BookEvent>& events() const { return recorder_.events; }
 
+    // The book as the trader's requests and the trades so far say it must be.
+    BookSnapshot expected_book() const {
+        BookSnapshot expected;
+        for (const auto& [id, account] : resting_in_order(Side::Buy)) {
+            expected.bids.push_back(row_for(id, *account));
+        }
+        for (const auto& [id, account] : resting_in_order(Side::Sell)) {
+            expected.asks.push_back(row_for(id, *account));
+        }
+        return expected;
+    }
+
     // Every trade so far was at the best price, with the orders and sizes the venue's rule names.
     bool traded_by_the_rule() const { return traded_by_the_rule_; }
     // Every order that gave up so far had nothing left to trade with (a FOK: not enough).
@@ -288,12 +301,18 @@ private:
     void submit(const Action& action) {
         const OrderId id{number_};
         const bool is_market = (action.style == Style::Market);
+        TimeInForce time_in_force = TimeInForce::GFD;
+        if (action.style == Style::Gtc) time_in_force = TimeInForce::GTC;
+        if (action.style == Style::Gtd) time_in_force = TimeInForce::GTD;
+        if (action.style == Style::Ioc) time_in_force = TimeInForce::IOC;
+        if (action.style == Style::Fok) time_in_force = TimeInForce::FOK;
         const std::optional<Price> price =
             is_market ? std::nullopt : std::optional{Price{action.price}};
         accounts_[id] = Account{.side = action.side,
                                 .price = is_market ? protection_limit(action.side) : price,
                                 .is_market = is_market,
                                 .all_or_nothing = (action.style == Style::Fok),
+                                .time_in_force = time_in_force,
                                 .last_day = last_day(action),
                                 .in_line_since = number_, .firm = action.firm,
                                 .group = action.group,
@@ -301,11 +320,6 @@ private:
                                 .total = Qty{action.qty}};
         taker_id_ = id;
 
-        TimeInForce time_in_force = TimeInForce::GFD;
-        if (action.style == Style::Gtc) time_in_force = TimeInForce::GTC;
-        if (action.style == Style::Gtd) time_in_force = TimeInForce::GTD;
-        if (action.style == Style::Ioc) time_in_force = TimeInForce::IOC;
-        if (action.style == Style::Fok) time_in_force = TimeInForce::FOK;
         const MarketDate expire_date =
             action.style == Style::Gtd ? date_of(today_ + action.days) : no_market_date;
         const OrderType order_type = is_market ? OrderType::Market : OrderType::Limit;
@@ -534,6 +548,18 @@ private:
             return goes_before(*a.second, *b.second);
         });
         return resting;
+    }
+
+    // An order gets a new arrival time exactly when it gets a new place in line.
+    static OrderRow row_for(OrderId id, const Account& account) {
+        const bool has_date = (account.time_in_force == TimeInForce::GTD);
+        return OrderRow{.id = id, .owner = OwnerId{account.firm},
+                        .time_in_force = account.time_in_force,
+                        .expire_date = has_date ? date_of(*account.last_day) : no_market_date,
+                        .self_match_group = SelfMatchGroup(account.group),
+                        .price = *account.price, .open_qty = account.open(),
+                        .executed_qty = account.traded,
+                        .arrival_time = time_of(account.in_line_since)};
     }
 
     // Days are counted from 0, the day the run starts.
@@ -814,7 +840,9 @@ private:
         return snapshot.bids;
     }
 
-    Timestamp now() const { return Timestamp{std::chrono::seconds{number_}}; }
+    // Each action happens one second after the one before.
+    static Timestamp time_of(int number) { return Timestamp{std::chrono::seconds{number}}; }
+    Timestamp now() const { return time_of(number_); }
 
     Venue venue_;
     test_utils::RecordingListener recorder_;
