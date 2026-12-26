@@ -98,6 +98,17 @@ add_executable(orderbook_book_tests
 target_link_libraries(orderbook_book_tests PRIVATE orderbook::book GTest::gmock GTest::gtest_main)
 target_compile_options(orderbook_book_tests PRIVATE -Wall -Wextra -Wpedantic)
 
+# Random tests (RapidCheck): they make up lists of actions and check the book's rules after each.
+find_package(rapidcheck REQUIRED)
+add_executable(orderbook_property_tests
+    tests/book/property_test.cpp
+)
+target_link_libraries(orderbook_property_tests PRIVATE
+    orderbook::book rapidcheck rapidcheck_gtest GTest::gmock GTest::gtest_main
+)
+target_compile_options(orderbook_property_tests PRIVATE -Wall -Wextra -Wpedantic)
+
 include(GoogleTest)
 gtest_discover_tests(orderbook_core_tests)
 gtest_discover_tests(orderbook_book_tests)
+gtest_discover_tests(orderbook_property_tests)
