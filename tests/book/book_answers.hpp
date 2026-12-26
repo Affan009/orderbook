@@ -6,8 +6,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
-#include <ranges>
 #include <vector>
 
 #include "orderbook/book/order_book.hpp"
@@ -51,23 +51,24 @@ inline bool answers_about_orders(const orderbook::book::OrderBook& book, orderbo
     return true;
 }
 
-// depth_at, at every price from one below the lowest level to one above the highest.
+// depth_at, at the price of every level and at the prices next to it.
 inline bool answers_about_depth(const orderbook::book::OrderBook& book, orderbook::core::Side side,
                                 const std::vector<orderbook::book::DepthLevel>& levels) {
     using namespace orderbook::core;
     if (levels.empty()) return book.depth_at(side, Price{100}) == Qty{0};
 
-    const auto [lowest, highest] = std::ranges::minmax(
-        levels | std::views::transform(&orderbook::book::DepthLevel::price)
-    );
-    for (std::int64_t at = lowest.value() - 1; at <= highest.value() + 1; ++at) {
-        Qty expected{0};
-        for (const orderbook::book::DepthLevel& level : levels) {
-            if (level.price == Price{at}) expected = level.qty;
-        }
-        if (book.depth_at(side, Price{at}) != expected) return false;
-    }
-    return true;
+    const auto answers_at = [&](std::int64_t price) {
+        const auto level = std::ranges::find(levels, Price{price},
+                                             &orderbook::book::DepthLevel::price);
+        return book.depth_at(side, Price{price}) == (level == levels.end() ? Qty{0} : level->qty);
+    };
+    return std::ranges::all_of(levels, [&](const orderbook::book::DepthLevel& level) {
+        const std::int64_t price = level.price.value();
+        const bool is_lowest = (price == std::numeric_limits<std::int64_t>::min());
+        const bool is_highest = (price == std::numeric_limits<std::int64_t>::max());
+        return answers_at(price) && (is_lowest || answers_at(price - 1)) &&
+               (is_highest || answers_at(price + 1));
+    });
 }
 
 // top_levels, with a buffer of every size from none to one row too many. The rows it does not need

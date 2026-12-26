@@ -86,6 +86,22 @@ TEST_F(SweepBook, BuyWalksTheQueueAndReducesTheLastMaker) {
     expect_sound_book();
 }
 
+// Asks: A (id 1) 5 @100, then B (id 2) 5 @100, both with the same arrival time. The book goes by
+// the order they came in, not by the time, so a buy of 5 takes A and leaves B.
+TEST_F(SweepBook, WithEqualArrivalTimesTheOneThatCameFirstTradesFirst) {
+    rest(OrderId{1}, Side::Sell, Price{100}, Qty{5}, Timestamp{10ns});
+    rest(OrderId{2}, Side::Sell, Price{100}, Qty{5}, Timestamp{10ns});
+
+    EXPECT_EQ(book.submit_order({.id = OrderId{3}, .owner = test_owner, .side = Side::Buy,
+                                 .price = Price{100}, .total_qty = Qty{5},
+                                 .arrival_time = Timestamp{11ns}}),
+              SubmitResult::Filled);
+
+    EXPECT_FALSE(book.find_order(OrderId{1}).has_value());
+    EXPECT_TRUE(book.find_order(OrderId{2}).has_value());
+    expect_sound_book();
+}
+
 // Mirror: bids A (id 1) 100 @9995, first; B (id 2) 50 @9995. A sell of 120 @9994 takes 100 of A
 // and 20 of B at 9995; B keeps 30.
 TEST_F(SweepBook, SellWalksTheQueueAndReducesTheLastMaker) {

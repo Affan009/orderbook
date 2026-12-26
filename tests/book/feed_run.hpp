@@ -31,6 +31,7 @@ struct Message {
     int qty;
     std::size_t pick;
     bool wrong_id;
+    bool used_new_id;   // a replace whose new id is already in the book, perhaps the old one itself
     bool printable;
 };
 
@@ -50,7 +51,9 @@ inline std::ostream& operator<<(std::ostream& os, const Message& message) {
         case Message::Kind::Cancel: os << "cancel"; return resting();
         case Message::Kind::Modify: os << "modify"; resting(); return new_terms();
         case Message::Kind::Reduce: os << "reduce"; return resting() << " by " << message.qty;
-        case Message::Kind::Replace: os << "replace"; resting(); return new_terms();
+        case Message::Kind::Replace:
+            os << "replace"; resting(); new_terms();
+            return message.used_new_id ? os << " with a used id" : os;
         case Message::Kind::Execute:
             os << "execute";
             return resting() << " for " << message.qty
@@ -75,6 +78,7 @@ inline rc::Gen<std::vector<Message>> any_messages() {
         rc::gen::inRange(0, 21),
         rc::gen::inRange<std::size_t>(0, 50),
         rc::gen::weightedElement<bool>({{9, false}, {1, true}}),
+        rc::gen::weightedElement<bool>({{3, false}, {1, true}}),
         rc::gen::arbitrary<bool>()));
 }
 
@@ -231,7 +235,10 @@ private:
 
     bool replace(OrderId id, const Message& message) {
         const SimpleBook::Resting* order = expected_.find(id);
-        const OrderId new_id{number_};
+        OrderId new_id{number_};
+        if (message.used_new_id && expected_.size() > 0) {
+            new_id = expected_.at(static_cast<std::size_t>(message.price) % expected_.size()).id;
+        }
         const Price price = price_for(order, message);
         const Qty qty{message.qty};
         ApplyReplaceResult result = ApplyReplaceResult::Replaced;
@@ -239,6 +246,8 @@ private:
             result = ApplyReplaceResult::UnknownOrderId;
         } else if (qty == Qty{0}) {
             result = ApplyReplaceResult::ZeroQuantity;
+        } else if (new_id != id && expected_.find(new_id) != nullptr) {
+            result = ApplyReplaceResult::DuplicateOrderId;
         } else {
             const Side side = order->side;
             expected_.remove(id);
@@ -284,13 +293,14 @@ private:
         return message.keep_price && order != nullptr ? order->row.price : Price{message.price};
     }
 
-    Timestamp now() const { return Timestamp{std::chrono::seconds{number_}}; }
+    // Three messages in a row share one time: the book must go by the order they came in.
+    Timestamp now() const { return Timestamp{std::chrono::seconds{number_ / 3}}; }
 
     test_utils::RecordingListener recorder_;
     OrderBook book_{recorder_};
     SimpleBook expected_;
     std::optional<Trade> trade_expected_;
-    int number_{0};   // the message's place in the list: a new order's id, and the time
+    int number_{0};   // the message's place in the list: a new order's id, and its time
 };
 
 } // namespace feed_run

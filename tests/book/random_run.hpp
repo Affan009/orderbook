@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <optional>
 #include <ostream>
@@ -26,6 +27,9 @@ namespace random_run {
 using namespace orderbook::book;
 using namespace orderbook::core;
 
+// 128-bit integer (a GCC extension): two large numbers multiplied or added can pass 64 bits.
+__extension__ typedef __int128 Int128;
+
 // How long a submitted order may live: the first three may rest. Market: it names no price and
 // never rests. A modify only looks at whether this is Market.
 enum class Style { Gtc, Gfd, Gtd, Ioc, Fok, Market };
@@ -34,8 +38,9 @@ enum class Style { Gtc, Gfd, Gtd, Ioc, Fok, Market };
 enum class Mistake {
     DuplicateId, NoId, NoOwner, NoSide, NoQuantity, LimitWithoutPrice, MarketWithPrice,
     GtdWithoutDate, GtdWithImpossibleDate, DateWithoutGtd,
-    ModifyUnknownOrder, ModifyOtherFirmsOrder, ModifyToNoQuantity,
-    CancelUnknownOrder, CancelOtherFirmsOrder, Count
+    ModifyUnknownOrder, ModifyOtherFirmsOrder, ModifyToNoQuantity, ModifyWithoutOwner,
+    ModifyLimitWithoutPrice, ModifyMarketWithPrice,
+    CancelUnknownOrder, CancelOtherFirmsOrder, CancelWithoutOwner, Count
 };
 
 inline const char* name_of(Mistake mistake) {
@@ -43,7 +48,8 @@ inline const char* name_of(Mistake mistake) {
         "duplicate id", "no id", "no owner", "no side", "no quantity", "limit without price",
         "market with price", "GTD without date", "GTD with impossible date", "date without GTD",
         "modify unknown order", "modify other firm's order", "modify to no quantity",
-        "cancel unknown order", "cancel other firm's order"
+        "modify without owner", "modify limit without price", "modify market with price",
+        "cancel unknown order", "cancel other firm's order", "cancel without owner"
     };
     static_assert(std::size(names) == static_cast<std::size_t>(Mistake::Count));
     return names[static_cast<std::size_t>(mistake)];
@@ -157,12 +163,30 @@ inline rc::Gen<std::vector<Action>> any_actions() {
     return rc::gen::container<std::vector<Action>>(any_action());
 }
 
-// The settings of the book a list of actions runs on.
+// Added to every price of a list of actions, which are 100 to 109: usually nothing; or it moves
+// them around zero, or up or down to the last price there is.
+enum class PriceShift : std::int64_t {
+    None = 0,
+    AroundZero = -105,
+    ToHighest = std::numeric_limits<std::int64_t>::max() - 109,
+    ToLowest = std::numeric_limits<std::int64_t>::min()   // price() leaves out the 100
+};
+
+// The settings of the book a list of actions runs on, and how large its prices and quantities are.
 struct Venue {
     MatchRule match_rule;
     int pro_rata_minimum;
-    std::optional<int> protection_band;
+    std::optional<std::int64_t> protection_band;   // the largest one reaches past the last price
     std::optional<SelfMatchMode> self_match_default;
+    PriceShift shift;
+    // Every quantity is multiplied by this. The large one leaves room to add up a hundred orders.
+    std::int64_t lot;
+
+    Price price(int in_list) const {
+        const int from = (shift == PriceShift::ToLowest) ? in_list - 100 : in_list;
+        return Price{static_cast<std::int64_t>(shift) + from};
+    }
+    Qty qty(int in_list) const { return Qty{in_list * lot}; }
 
     BookConfig config() const {
         BookConfig config{.self_match_default = self_match_default, .match_rule = match_rule,
@@ -179,6 +203,10 @@ inline std::ostream& operator<<(std::ostream& os, const Venue& venue) {
     if (venue.self_match_default.has_value()) {
         os << ", default" << name_of(*venue.self_match_default);
     }
+    if (venue.shift == PriceShift::AroundZero) os << ", prices around zero (100 is -5)";
+    if (venue.shift == PriceShift::ToHighest) os << ", highest prices (109 is the last)";
+    if (venue.shift == PriceShift::ToLowest) os << ", lowest prices (100 is the last)";
+    if (venue.lot != 1) os << ", quantities times " << venue.lot;
     return os;
 }
 
@@ -186,13 +214,23 @@ inline rc::Gen<Venue> any_venue() {
     return rc::gen::construct<Venue>(
         rc::gen::element(MatchRule::Fifo, MatchRule::ProRata),
         rc::gen::inRange(1, 5),
-        rc::gen::weightedElement<std::optional<int>>({{2, std::nullopt}, {1, 0}, {1, 1}, {1, 3}}),
+        rc::gen::weightedElement<std::optional<std::int64_t>>(
+            {{4, std::nullopt},
+             {2, 0},
+             {2, 1},
+             {2, 3},
+             {1, std::numeric_limits<std::int64_t>::max()}}),
         rc::gen::weightedElement<std::optional<SelfMatchMode>>(
             {{6, std::nullopt},
              {1, SelfMatchMode::CancelNewest},
              {1, SelfMatchMode::CancelOldest},
              {1, SelfMatchMode::CancelBoth},
-             {1, SelfMatchMode::Decrement}}));
+             {1, SelfMatchMode::Decrement}}),
+        rc::gen::weightedElement<PriceShift>({{5, PriceShift::None},
+                                              {1, PriceShift::AroundZero},
+                                              {1, PriceShift::ToHighest},
+                                              {1, PriceShift::ToLowest}}),
+        rc::gen::weightedElement<std::int64_t>({{3, 1}, {1, 999'999'999'999'989}}));
 }
 
 // What the test itself knows about one order. Side, price, place in line and total come from the
@@ -307,7 +345,7 @@ private:
         if (action.style == Style::Ioc) time_in_force = TimeInForce::IOC;
         if (action.style == Style::Fok) time_in_force = TimeInForce::FOK;
         const std::optional<Price> price =
-            is_market ? std::nullopt : std::optional{Price{action.price}};
+            is_market ? std::nullopt : std::optional{venue_.price(action.price)};
         accounts_[id] = Account{.side = action.side,
                                 .price = is_market ? protection_limit(action.side) : price,
                                 .is_market = is_market,
@@ -317,20 +355,20 @@ private:
                                 .in_line_since = number_, .firm = action.firm,
                                 .group = action.group,
                                 .self_match = mode_for(action),
-                                .total = Qty{action.qty}};
+                                .total = venue_.qty(action.qty)};
         taker_id_ = id;
 
         const MarketDate expire_date =
             action.style == Style::Gtd ? date_of(today_ + action.days) : no_market_date;
         const OrderType order_type = is_market ? OrderType::Market : OrderType::Limit;
         accepted_due_ = OrderAccepted{.seq = SeqNum{0}, .id = id, .price = price,
-                                      .total_qty = Qty{action.qty}, .arrival_time = now(),
+                                      .total_qty = venue_.qty(action.qty), .arrival_time = now(),
                                       .side = action.side, .order_type = order_type,
                                       .time_in_force = time_in_force, .last = false,
                                       .expire_date = expire_date};
         const SubmitResult result = book_.submit_order(
             {.id = id, .owner = OwnerId{action.firm}, .side = action.side,
-             .order_type = order_type, .price = price, .total_qty = Qty{action.qty},
+             .order_type = order_type, .price = price, .total_qty = venue_.qty(action.qty),
              .arrival_time = now(), .time_in_force = time_in_force, .expire_date = expire_date,
              .self_match = action.self_match, .self_match_group = SelfMatchGroup(action.group)});
         read_new_events();
@@ -350,13 +388,13 @@ private:
     void modify(const OrderRow& order, const Action& action) {
         Account& account = accounts_[order.id];
         const bool is_market = (action.style == Style::Market);
-        std::optional<Price> price = action.keep_price ? account.price : Price{action.price};
+        std::optional<Price> price = action.keep_price ? account.price : venue_.price(action.price);
         if (is_market) price = std::nullopt;
 
         const Account old = account;
         // A trader cannot take back what already traded, so the total never goes below it.
         // A new total also ends what a Decrement took off: only what traded counts against it.
-        account.total = std::max(Qty{action.qty}, account.traded);
+        account.total = std::max(venue_.qty(action.qty), account.traded);
         account.self_match_cut = Qty{0};
         // Only the same price with no more quantity keeps its place in line.
         if (price != account.price || account.open() > old.open()) account.in_line_since = number_;
@@ -374,7 +412,7 @@ private:
                                       .last = false};
         const ModifyResult result = book_.modify_order(
             {.id = order.id, .owner = order.owner, .order_type = order_type, .price = price,
-             .total_qty = Qty{action.qty}, .arrival_time = now(),
+             .total_qty = venue_.qty(action.qty), .arrival_time = now(),
              .self_match = action.self_match});
         read_new_events();
         if (result != modify_result(old, wanted, account)) returned_what_happened_ = false;
@@ -405,14 +443,18 @@ private:
         return action.self_match.has_value() ? action.self_match : venue_.self_match_default;
     }
 
-    // How far a market order may trade: the band past the best opposite price when it arrives.
+    // How far a market order may trade: the band past the best opposite price when it arrives, but
+    // no further than the last price there is.
     std::optional<Price> protection_limit(Side taker_side) const {
         const Side other_side = (taker_side == Side::Buy) ? Side::Sell : Side::Buy;
         const auto resting = resting_in_order(other_side);
         if (!venue_.protection_band.has_value() || resting.empty()) return std::nullopt;
-        const std::int64_t best = resting.front().second->price->value();
-        const std::int64_t band = *venue_.protection_band;
-        return Price{taker_side == Side::Buy ? best + band : best - band};
+        const Int128 best = resting.front().second->price->value();
+        const Int128 band = *venue_.protection_band;
+        const Int128 limit = std::clamp<Int128>(taker_side == Side::Buy ? best + band : best - band,
+                                                std::numeric_limits<std::int64_t>::min(),
+                                                std::numeric_limits<std::int64_t>::max());
+        return Price{static_cast<std::int64_t>(limit)};
     }
 
     void end_of_day() {
@@ -515,6 +557,17 @@ private:
                 if (resting == nullptr) return;
                 modify.total_qty = Qty{0};
                 return refuse_modify(ModifyResult::ZeroQuantity);
+            case Mistake::ModifyWithoutOwner:
+                modify.owner = no_owner;
+                return refuse_modify(ModifyResult::InvalidOwnerId);
+            case Mistake::ModifyLimitWithoutPrice:
+                if (resting == nullptr) return;
+                modify.price = std::nullopt;
+                return refuse_modify(ModifyResult::MissingPrice);
+            case Mistake::ModifyMarketWithPrice:
+                if (resting == nullptr) return;
+                modify.order_type = OrderType::Market;
+                return refuse_modify(ModifyResult::MarketWithPrice);
             case Mistake::CancelUnknownOrder:
                 cancel.id = OrderId{number_};
                 return refuse_cancel(CancelResult::UnknownOrderId);
@@ -522,6 +575,9 @@ private:
                 if (resting == nullptr) return;
                 cancel.owner = OwnerId{99};
                 return refuse_cancel(CancelResult::UnknownOrderId);
+            case Mistake::CancelWithoutOwner:
+                cancel.owner = no_owner;
+                return refuse_cancel(CancelResult::InvalidOwnerId);
             case Mistake::Count: return;
         }
     }
@@ -764,7 +820,8 @@ private:
         std::vector<Share> shares;
         Qty left = incoming;
         for (const Account* maker : level) {
-            Qty qty{maker->open().value() * incoming.value() / waiting.value()};
+            const Int128 product = Int128{maker->open().value()} * incoming.value();
+            Qty qty{static_cast<std::int64_t>(product / waiting.value())};
             if (incoming < waiting && qty < Qty{venue_.pro_rata_minimum}) qty = Qty{0};
             left -= qty;
             shares.push_back({maker, qty});
@@ -840,8 +897,8 @@ private:
         return snapshot.bids;
     }
 
-    // Each action happens one second after the one before.
-    static Timestamp time_of(int number) { return Timestamp{std::chrono::seconds{number}}; }
+    // Three actions in a row share one time: the book must go by the order they came in.
+    static Timestamp time_of(int number) { return Timestamp{std::chrono::seconds{number / 3}}; }
     Timestamp now() const { return time_of(number_); }
 
     Venue venue_;
@@ -862,7 +919,7 @@ private:
     std::optional<Price> price_before_modify_;
     OrderId taker_id_{no_order_id};   // the order last submitted or modified
     std::optional<std::size_t> self_match_event_;   // the last self-match cut's place in the events
-    int number_{0};   // the action's place in the list: a new order's id, and the time
+    int number_{0};   // the action's place in the list: a new order's id, and its time
     int today_{0};
 };
 
