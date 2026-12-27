@@ -26,7 +26,7 @@ using namespace orderbook::core;
 
 // One message of a feed. `pick` chooses one of the resting orders when its turn comes. Some
 // messages are wrong on purpose: an id the book does not know, an id it already has, no quantity,
-// or the id or the side left out.
+// a quantity above the limit, or the id or the side left out.
 struct Message {
     enum class Kind { Add, Cancel, Modify, Reduce, Replace, Execute, Clear };
     Kind kind;
@@ -43,6 +43,7 @@ struct Message {
     bool gone_id;
     bool no_id;     // of a replace: no new id
     bool no_side;   // only an add has one
+    bool too_large;     // of a new quantity: an add, a modify or a replace
 };
 
 inline std::ostream& operator<<(std::ostream& os, const Message& message) {
@@ -51,14 +52,18 @@ inline std::ostream& operator<<(std::ostream& os, const Message& message) {
         if (!message.wrong_id) return os << " resting #" << message.pick;
         return os << (message.gone_id ? " gone id" : " unknown id");
     };
+    const auto quantity = [&]() -> std::ostream& {
+        return message.too_large ? os << "too many" : os << message.qty;
+    };
     const auto new_terms = [&]() -> std::ostream& {
-        os << " to " << message.qty << " @ ";
+        os << " to ";
+        quantity() << " @ ";
         return message.keep_price ? os << "same price" : os << message.price;
     };
     switch (message.kind) {
         case Message::Kind::Add:
-            os << (message.side == Side::Buy ? "add buy " : "add sell ") << message.qty << " @ "
-               << message.price;
+            os << (message.side == Side::Buy ? "add buy " : "add sell ");
+            quantity() << " @ " << message.price;
             if (message.no_side) os << " without a side";
             if (message.no_id) return os << " without an id";
             if (message.wrong_id) return os << " with a used id";
@@ -99,6 +104,7 @@ inline rc::Gen<Message> any_message(std::size_t others) {
         rc::gen::weightedElement<bool>({{3, false}, {1, true}}),
         rc::gen::arbitrary<bool>(),
         rc::gen::weightedElement<bool>({{3, false}, {1, true}}),
+        rc::gen::weightedElement<bool>({{39, false}, {1, true}}),
         rc::gen::weightedElement<bool>({{39, false}, {1, true}}),
         rc::gen::weightedElement<bool>({{39, false}, {1, true}}));
 }
@@ -279,13 +285,14 @@ private:
         if (message.no_id) id = no_order_id;
         const Side side = message.no_side ? Side::None : message.side;
         const Price price = scale_.price(message.price);
-        const Qty qty = scale_.qty(message.qty);
+        const Qty qty = new_qty(message);
         // Everything that is wrong with the message: each is a right reason to refuse it.
         std::set<ApplyAddResult> wrong;
         if (id == no_order_id) wrong.insert(ApplyAddResult::InvalidOrderId);
         else if (used) wrong.insert(ApplyAddResult::DuplicateOrderId);
         if (side == Side::None) wrong.insert(ApplyAddResult::InvalidSide);
         if (qty == Qty{0}) wrong.insert(ApplyAddResult::ZeroQuantity);
+        if (qty > max_order_qty) wrong.insert(ApplyAddResult::QuantityTooLarge);
         if (wrong.empty()) {
             if (is_gone(id)) ++ids_used_again_;
             expect_order(side, id, price, qty);
@@ -309,12 +316,14 @@ private:
     bool modify(OrderId id, const Message& message) {
         SimpleBook::Resting* order = expected_.find(id);
         const Price price = price_for(order, message);
-        const Qty qty = scale_.qty(message.qty);
+        const Qty qty = new_qty(message);
         ApplyModifyResult result = ApplyModifyResult::Modified;
         if (order == nullptr) {
             result = ApplyModifyResult::UnknownOrderId;
         } else if (qty == Qty{0}) {
             result = ApplyModifyResult::ZeroQuantity;
+        } else if (qty > max_order_qty) {
+            result = ApplyModifyResult::QuantityTooLarge;
         } else {
             // Only the same price with no more quantity keeps its place and its time.
             if (price != order->row.price || qty > order->row.open_qty) {
@@ -362,7 +371,7 @@ private:
         }
         if (message.no_id) new_id = no_order_id;
         const Price price = price_for(order, message);
-        const Qty qty = scale_.qty(message.qty);
+        const Qty qty = new_qty(message);
         ApplyReplaceResult result = ApplyReplaceResult::Replaced;
         if (new_id == no_order_id) {
             result = ApplyReplaceResult::InvalidOrderId;
@@ -370,6 +379,8 @@ private:
             result = ApplyReplaceResult::UnknownOrderId;
         } else if (qty == Qty{0}) {
             result = ApplyReplaceResult::ZeroQuantity;
+        } else if (qty > max_order_qty) {
+            result = ApplyReplaceResult::QuantityTooLarge;
         } else if (new_id != id && expected_.find(new_id) != nullptr) {
             result = ApplyReplaceResult::DuplicateOrderId;
         } else {
@@ -418,6 +429,10 @@ private:
         if (events_expected_.empty()) expect_refusal(Operation::ApplyExecute, id, result);
         return counted(book_.apply_execute(id, fill, TradeId{number_}, price,
                                            message.printable)) == result;
+    }
+
+    Qty new_qty(const Message& message) const {
+        return message.too_large ? max_order_qty + Qty{1} : scale_.qty(message.qty);
     }
 
     Price price_for(const SimpleBook::Resting* order, const Message& message) const {

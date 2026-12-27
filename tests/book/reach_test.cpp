@@ -154,11 +154,11 @@ TEST(RandomLists, ReachEveryCaseOfTheFeedCalls) {
         reached.late_requests += run.late_messages();
     }
 
-    expect_every(reached, ApplyAddResult::ZeroQuantity, "ApplyAddResult");
+    expect_every(reached, ApplyAddResult::QuantityTooLarge, "ApplyAddResult");
     expect_every(reached, ApplyCancelResult::UnknownOrderId, "ApplyCancelResult");
-    expect_every(reached, ApplyModifyResult::ZeroQuantity, "ApplyModifyResult");
+    expect_every(reached, ApplyModifyResult::QuantityTooLarge, "ApplyModifyResult");
     expect_every(reached, ApplyReduceResult::ZeroQuantity, "ApplyReduceResult");
-    expect_every(reached, ApplyReplaceResult::ZeroQuantity, "ApplyReplaceResult");
+    expect_every(reached, ApplyReplaceResult::QuantityTooLarge, "ApplyReplaceResult");
     expect_every(reached, ApplyExecuteResult::ZeroQuantity, "ApplyExecuteResult");
 
     EXPECT_GE(reached.ids_used_again, often_enough);

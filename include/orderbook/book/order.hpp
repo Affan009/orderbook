@@ -26,6 +26,10 @@ enum class SelfMatchGroup : std::uint8_t {};
 // The order names no group: it counts as its firm's own against every group.
 inline constexpr SelfMatchGroup no_self_match_group{0};
 
+// The largest quantity one order may have, in lots; the book refuses more. It keeps the total of a
+// price level inside 64 bits: that would take over 9 million orders of this size to overflow.
+inline constexpr core::Qty max_order_qty{1'000'000'000'000};
+
 // A resting order in a limit order book.
 // Plain struct: each field enforces its own checks.
 struct Order {

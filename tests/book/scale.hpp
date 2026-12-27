@@ -25,7 +25,8 @@ enum class PriceShift : std::int64_t {
 
 struct Scale {
     PriceShift shift;
-    // Every quantity is multiplied by this. The large one leaves room to add up a thousand orders.
+    // Every quantity is multiplied by this. With the large one, an order of 50 is just below
+    // max_order_qty.
     std::int64_t lot;
 
     orderbook::core::Price price(int in_list) const {
@@ -50,7 +51,7 @@ inline rc::Gen<Scale> any_scale() {
                                               {1, PriceShift::AroundZero},
                                               {1, PriceShift::ToHighest},
                                               {1, PriceShift::ToLowest}}),
-        rc::gen::weightedElement<std::int64_t>({{3, 1}, {1, 99'999'999'999'989}}));
+        rc::gen::weightedElement<std::int64_t>({{3, 1}, {1, 19'999'999'981}}));
 }
 
 // The time of the action with this number. Three in a row share one, and now and then the clock

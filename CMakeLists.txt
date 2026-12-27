@@ -80,6 +80,7 @@ add_executable(orderbook_book_tests
     tests/book/market_test.cpp
     tests/book/market_modify_test.cpp
     tests/book/protection_test.cpp
+    tests/book/quantity_limit_test.cpp
     tests/book/validity_test.cpp
     tests/book/expiry_test.cpp
     tests/book/clear_test.cpp

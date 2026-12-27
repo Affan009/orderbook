@@ -134,6 +134,7 @@ inline void PrintTo(SubmitResult r, std::ostream* os) {
         case SubmitResult::Cancelled: *os << "Cancelled"; return;
         case SubmitResult::DuplicateOrderId: *os << "DuplicateOrderId"; return;
         case SubmitResult::ZeroQuantity: *os << "ZeroQuantity"; return;
+        case SubmitResult::QuantityTooLarge: *os << "QuantityTooLarge"; return;
         case SubmitResult::InvalidOrderId: *os << "InvalidOrderId"; return;
         case SubmitResult::InvalidSide: *os << "InvalidSide"; return;
         case SubmitResult::MarketWithPrice: *os << "MarketWithPrice"; return;
@@ -155,6 +156,7 @@ inline void PrintTo(ModifyResult r, std::ostream* os) {
         case ModifyResult::Cancelled: *os << "Cancelled"; return;
         case ModifyResult::UnknownOrderId: *os << "UnknownOrderId"; return;
         case ModifyResult::ZeroQuantity: *os << "ZeroQuantity"; return;
+        case ModifyResult::QuantityTooLarge: *os << "QuantityTooLarge"; return;
         case ModifyResult::MarketWithPrice: *os << "MarketWithPrice"; return;
         case ModifyResult::MissingPrice: *os << "MissingPrice"; return;
         case ModifyResult::InvalidOwnerId: *os << "InvalidOwnerId"; return;

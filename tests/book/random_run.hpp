@@ -33,19 +33,21 @@ __extension__ typedef __int128 Int128;
 
 // Requests with one thing wrong, which the book must refuse.
 enum class Mistake {
-    DuplicateId, NoId, NoOwner, NoSide, NoQuantity, LimitWithoutPrice, MarketWithPrice,
-    GtdWithoutDate, GtdWithImpossibleDate, DateWithoutGtd,
-    ModifyUnknownOrder, ModifyOtherFirmsOrder, ModifyToNoQuantity, ModifyWithoutOwner,
-    ModifyLimitWithoutPrice, ModifyMarketWithPrice,
+    DuplicateId, NoId, NoOwner, NoSide, NoQuantity, TooLargeQuantity,
+    LimitWithoutPrice, MarketWithPrice, GtdWithoutDate, GtdWithImpossibleDate, DateWithoutGtd,
+    ModifyUnknownOrder, ModifyOtherFirmsOrder, ModifyToNoQuantity, ModifyToTooLarge,
+    ModifyWithoutOwner, ModifyLimitWithoutPrice, ModifyMarketWithPrice,
     CancelUnknownOrder, CancelOtherFirmsOrder, CancelWithoutOwner, Count
 };
 
 inline const char* name_of(Mistake mistake) {
     constexpr const char* names[] = {
-        "duplicate id", "no id", "no owner", "no side", "no quantity", "limit without price",
-        "market with price", "GTD without date", "GTD with impossible date", "date without GTD",
+        "duplicate id", "no id", "no owner", "no side", "no quantity", "too large quantity",
+        "limit without price", "market with price", "GTD without date",
+        "GTD with impossible date", "date without GTD",
         "modify unknown order", "modify other firm's order", "modify to no quantity",
-        "modify without owner", "modify limit without price", "modify market with price",
+        "modify to too large quantity", "modify without owner", "modify limit without price",
+        "modify market with price",
         "cancel unknown order", "cancel other firm's order", "cancel without owner"
     };
     static_assert(std::size(names) == static_cast<std::size_t>(Mistake::Count));
@@ -557,6 +559,9 @@ private:
             case Mistake::NoQuantity:
                 submit.total_qty = Qty{0};
                 return refuse_submit(SubmitResult::ZeroQuantity);
+            case Mistake::TooLargeQuantity:
+                submit.total_qty = max_order_qty + Qty{1};
+                return refuse_submit(SubmitResult::QuantityTooLarge);
             case Mistake::LimitWithoutPrice:
                 submit.price = std::nullopt;
                 return refuse_submit(SubmitResult::MissingPrice);
@@ -586,6 +591,10 @@ private:
                 if (resting == nullptr) return;
                 modify.total_qty = Qty{0};
                 return refuse_modify(ModifyResult::ZeroQuantity);
+            case Mistake::ModifyToTooLarge:
+                if (resting == nullptr) return;
+                modify.total_qty = max_order_qty + Qty{1};
+                return refuse_modify(ModifyResult::QuantityTooLarge);
             case Mistake::ModifyWithoutOwner:
                 modify.owner = no_owner;
                 return refuse_modify(ModifyResult::InvalidOwnerId);

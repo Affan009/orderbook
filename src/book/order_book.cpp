@@ -53,6 +53,9 @@ SubmitResult OrderBook::submit_order(const OrderRequest& request) {
     if (request.total_qty == core::Qty{0}) {
         return reject(Operation::Submit, request.id, SubmitResult::ZeroQuantity);
     }
+    if (request.total_qty > max_order_qty) {
+        return reject(Operation::Submit, request.id, SubmitResult::QuantityTooLarge);
+    }
     if (orders_by_id_.contains(request.id)) {
         return reject(Operation::Submit, request.id, SubmitResult::DuplicateOrderId);
     }
@@ -191,6 +194,9 @@ ModifyResult OrderBook::modify_order(const ModifyRequest& request) {
     }
     if (request.total_qty == core::Qty{0}) {
         return reject(Operation::Modify, request.id, ModifyResult::ZeroQuantity);
+    }
+    if (request.total_qty > max_order_qty) {
+        return reject(Operation::Modify, request.id, ModifyResult::QuantityTooLarge);
     }
 
     // The type and the price must agree: a forgotten price must never turn a limit order into a
@@ -384,6 +390,9 @@ ApplyAddResult OrderBook::apply_add(
     if (open_qty == core::Qty{0}) {
         return reject(Operation::ApplyAdd, id, ApplyAddResult::ZeroQuantity);
     }
+    if (open_qty > max_order_qty) {
+        return reject(Operation::ApplyAdd, id, ApplyAddResult::QuantityTooLarge);
+    }
     if (orders_by_id_.contains(id)) {
         return reject(Operation::ApplyAdd, id, ApplyAddResult::DuplicateOrderId);
     }
@@ -428,6 +437,9 @@ ApplyModifyResult OrderBook::apply_modify(
     }
     if (new_open_qty == core::Qty{0}) {
         return reject(Operation::ApplyModify, id, ApplyModifyResult::ZeroQuantity);
+    }
+    if (new_open_qty > max_order_qty) {
+        return reject(Operation::ApplyModify, id, ApplyModifyResult::QuantityTooLarge);
     }
 
     const auto order_it = map_it->second;
@@ -514,6 +526,9 @@ ApplyReplaceResult OrderBook::apply_replace(
     }
     if (new_open_qty == core::Qty{0}) {
         return reject(Operation::ApplyReplace, old_id, ApplyReplaceResult::ZeroQuantity);
+    }
+    if (new_open_qty > max_order_qty) {
+        return reject(Operation::ApplyReplace, old_id, ApplyReplaceResult::QuantityTooLarge);
     }
     if (new_id != old_id && orders_by_id_.contains(new_id)) {
         return reject(Operation::ApplyReplace, old_id, ApplyReplaceResult::DuplicateOrderId);

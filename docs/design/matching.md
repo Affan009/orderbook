@@ -190,7 +190,7 @@
 
 ## `submit_order` step by step
 
-* **Check** the request: an id of `no_order_id`, an owner of `no_owner`, a side of `Side::None`, zero quantity, an id that is already in the book, a limit order without a price, a market order with one, and an expire date that does not fit the time in force are refused. A refused request sends only `OrderRejected` and changes nothing; every check runs before anything is changed, so a request never trades and is then rejected.
+* **Check** the request: an id of `no_order_id`, an owner of `no_owner`, a side of `Side::None`, zero quantity, a quantity above `max_order_qty`, an id that is already in the book, a limit order without a price, a market order with one, and an expire date that does not fit the time in force are refused. A refused request sends only `OrderRejected` and changes nothing; every check runs before anything is changed, so a request never trades and is then rejected.
 * **Accept**: `OrderAccepted` reports the whole request as it was sent, with its order type and time in force.
 * **Work out the limit**: a limit order's own price, or a market order's protection limit (empty when the book has no band).
 * **Work out the self-match mode**: the request's own, or the book's default, or none.
@@ -205,7 +205,7 @@
 | `PartiallyFilled` | some traded, the rest rests |
 | `Filled` | all of it traded; nothing rests |
 | `Cancelled` | an IOC or a market order with something left, a FOK the book could not fill, or an order stopped by a self-match; what did not trade is cancelled |
-| `InvalidOrderId`, `InvalidOwnerId`, `InvalidSide`, `DuplicateOrderId`, `ZeroQuantity`, `MarketWithPrice`, `MissingPrice`, `MissingExpireDate`, `DateWithoutGtd`, `InvalidExpireDate` | refused before any change |
+| `InvalidOrderId`, `InvalidOwnerId`, `InvalidSide`, `DuplicateOrderId`, `ZeroQuantity`, `QuantityTooLarge`, `MarketWithPrice`, `MissingPrice`, `MissingExpireDate`, `DateWithoutGtd`, `InvalidExpireDate` | refused before any change |
 
 ## The events of a sweep
 
@@ -342,7 +342,7 @@
 
 ### `modify_order` step by step
 
-* **Check**: an owner of `no_owner`, an unknown id or another firm's order (both answered `UnknownOrderId`, see "Owners" in `book.md`), a total of 0, a limit modify without a price and a market modify with one are refused, with only `OrderRejected` sent.
+* **Check**: an owner of `no_owner`, an unknown id or another firm's order (both answered `UnknownOrderId`, see "Owners" in `book.md`), a total of 0, a total above `max_order_qty`, a limit modify without a price and a market modify with one are refused, with only `OrderRejected` sent.
 * **Work out** the new open quantity: new total − executed, or 0 when the total is at or below what traded.
 * **Report**: every accepted modify sends `OrderModified` first, with the new order type, the new price (none for a market modify) and the new open quantity. When nothing changes it is also the last event.
 * Then one of:
@@ -360,7 +360,7 @@
 | `PartiallyFilled` | it lost priority, crossed and traded some; the rest rests |
 | `Filled` | it lost priority, crossed and traded all of it; nothing rests |
 | `Cancelled` | the new total is at or below what already traded, a market modify found too little to trade, or a self-match stopped the order; the rest is cancelled |
-| `InvalidOwnerId`, `UnknownOrderId`, `ZeroQuantity`, `MarketWithPrice`, `MissingPrice` | refused before any change |
+| `InvalidOwnerId`, `UnknownOrderId`, `ZeroQuantity`, `QuantityTooLarge`, `MarketWithPrice`, `MissingPrice` | refused before any change |
 
 * Only `Unchanged` and `KeptPriority` keep the order's place in the queue.
 * A modify that changes nothing sends only its `OrderModified` (with `last = true`) and keeps the order's place. Cboe has made such a modify lose priority since 2023 (BOE specification, revision 2.11.52); here it keeps it, because nothing about the order changed.
